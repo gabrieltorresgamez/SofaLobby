@@ -11,7 +11,7 @@ const OUT = new globalThis.URL('../client/public/preview.png', import.meta.url).
 const KEY = 'c'.repeat(64);
 const is = generate(5, 'small', 'Sunny Isle', '0123456789abcdef0123456789abcdef');
 is.unlocked = ['flower-pink', 'flower-yellow', 'fence'];
-const pl = is.plots[3];
+const pl = is.plots[0]; // one of the homes round the green, at ground level
 const [px, py] = [pl.x, pl.y];
 pl.owner = { fp: createHash('sha256').update(`${is.id}:${KEY}`).digest('hex'), name: 'Mika', motto: '' };
 // each thing is a name, or [name, level] for a block in the air; each goes in by the game's own rules, as a player would build it

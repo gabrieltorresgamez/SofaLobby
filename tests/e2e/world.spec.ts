@@ -23,7 +23,7 @@ test('builds in the air: a click on a block\'s side puts a roof beside it, and t
   const a = await player(browser, { name: 'Ana' });
   await createIsland(a.page);
   // a pillar two high, with free grass on its right
-  const [x, y] = await nearTile(a.page, { minDist: 3 });
+  const [x, y] = await nearTile(a.page, { minDist: 3, free: [[1, 0]] });
   for (let k = 0; k < 2; k++) await a.page.evaluate(([x, y]) => (window as any).__sofa.send({ type: 'place', x, y, thing: 'stone' }), [x, y]);
   await expect.poll(() => tileAt(a.page, x, y)).toEqual({ b: ['grass', 'stone', 'stone'] });
   expect(await tileAt(a.page, x + 1, y)).toEqual({ b: ['grass'] });

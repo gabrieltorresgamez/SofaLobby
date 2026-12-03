@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { BLOCKS, ITEMS, LIMITS, SIZES } from '../../shared/content.ts';
 import {
   at, boardAt, canBuildAt, canStep, EXIT, findPath, generate, gridOf, headroom, height, isShared, isWater, laid, newRoom, place, placeDeny, remove,
-  plotAt, removeDeny, siteDeny, siteNear, walkable, wallLine, type Island,
+  plotAt, removeDeny, shallow, siteDeny, siteNear, walkable, wallLine, type Island,
 } from '../../shared/island.ts';
 
 const ID = '0123456789abcdef0123456789abcdef';
-const island = (seed = 7, size: 'small' | 'medium' | 'large' = 'medium') => generate(seed, size, 'Test', ID);
+const island = (seed = 7, size: keyof typeof SIZES = 'medium') => generate(seed, size, 'Test', ID);
 
 /** A flat island of grass, for rules that need exact tiles. */
 function flat(w = 12): Island {
@@ -23,20 +23,15 @@ describe('generation', () => {
     expect(island(42).tiles).not.toEqual(island(43).tiles);
   });
 
-  it.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('makes a %s island with six flat, empty patches for homes and a notice board', (size) => {
+  it.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('makes a %s island with a flat, empty patch for each of its homes and a notice board', (size) => {
     const is = island(3, size);
     expect(is.w).toBe(SIZES[size].grid);
-    expect(is.plots).toHaveLength(6); // the six plot slots, unowned: no plot is on the land yet
+    expect(is.plots).toHaveLength(SIZES[size].homes); // the plot slots, unowned: no plot is on the land yet
     expect(is.tiles.every((_, i) => plotAt(is, i % is.w, (i / is.w) | 0) < 0)).toBe(true);
-    for (const p of is.plots) {
-      expect(siteDeny(is, p.x, p.y)).toBeNull();
-      for (let y = p.y; y < p.y + LIMITS.plotSize; y++) for (let x = p.x; x < p.x + LIMITS.plotSize; x++) {
-        expect(at(is, x, y)).toEqual({ b: ['grass'] });
-      }
-    }
+    for (const p of is.plots) expect(siteDeny(is, p.x, p.y)).toBeNull(); // flat, empty grass at one height
     expect(is.tiles.filter((t) => t.i === 'board')).toHaveLength(1);
     const land = is.tiles.filter((t) => !isWater(t)).length;
-    expect(land).toBeGreaterThan(6 * 36);
+    expect(land).toBeGreaterThan(SIZES[size].homes * 36);
     // water all round the edge
     for (let i = 0; i < is.w; i++) expect(isWater(at(is, i, 0)!)).toBe(true);
   });
@@ -54,10 +49,10 @@ describe('generation', () => {
     }
   });
 
-  it('ships the first version\'s 7 blocks and 6 kinds of item, plus room wall, floor, the door, the lantern, game parts and what requests unlock', () => {
+  it('ships the first version\'s 7 blocks and 6 kinds of item, plus room wall, floor, the door, the lantern, game parts, wild things and what requests unlock', () => {
     expect(BLOCKS.filter((b) => !b.unlock).map((b) => b.name)).toEqual(['grass', 'sand', 'stone', 'path', 'wood', 'roof', 'window', 'bridge', 'wall', 'floor']);
     expect(BLOCKS.filter((b) => b.unlock).map((b) => b.name)).toEqual(['hedge', 'brick', 'carpet', 'marble']);
-    expect(new Set(ITEMS.filter((i) => !i.fixed && !i.rare).map((i) => i.group ?? i.name)).size).toBe(10); // game parts count as one
+    expect(new Set(ITEMS.filter((i) => !i.fixed && !i.rare).map((i) => i.group ?? i.name)).size).toBe(13); // game parts count as one
   });
 });
 
@@ -92,6 +87,27 @@ describe('walking', () => {
     at(is, 8, 8)!.i = 'sofa';
     expect(findPath(is, [0, 0], [8, 8])).toBeNull();
     expect(findPath(is, [0, 0], [8, 8], { seat: true })?.at(-1)).toEqual([8, 8]);
+  });
+
+  it('swims through shallow water near land, never the open sea, and keeps to land when it is not much longer', () => {
+    const is = flat(16);
+    for (let y = 0; y < 16; y++) for (let x = 6; x < 16; x++) at(is, x, y)!.b = []; // land on the left, sea on the right
+    expect(shallow(is, 7, 3)).toBe(true);
+    expect(shallow(is, 8, 3)).toBe(false); // three tiles out
+    expect(findPath(is, [5, 3], [7, 3])).toEqual([[6, 3], [7, 3]]);
+    expect(findPath(is, [5, 3], [8, 3])).toBeNull();
+    // a pool in the way: three steps through it cost seven, five round it on land cost five
+    const pool = flat(12);
+    at(pool, 5, 1)!.b = [];
+    at(pool, 5, 2)!.b = [];
+    expect(findPath(pool, [5, 0], [5, 3])).toHaveLength(5);
+    expect(findPath(pool, [5, 0], [5, 3])!.every(([x, y]) => !isWater(at(pool, x, y)!))).toBe(true);
+    // a long inlet: across it costs four, round it ten
+    for (let y = 0; y < 4; y++) at(pool, 5, y)!.b = [];
+    expect(findPath(pool, [4, 0], [6, 0])).toEqual([[5, 0], [6, 0]]);
+    // no diving off a cliff
+    for (let y = 0; y < 16; y++) at(is, 5, y)!.b = ['stone', 'grass'];
+    expect(findPath(is, [5, 3], [6, 3])).toBeNull();
   });
 });
 
@@ -283,13 +299,15 @@ describe('building', () => {
     expect(canBuildAt(is, 7, 7, 'anyone')).toBe(true);
   });
 
-  it('makes a home only on flat, empty grass that is on no plot, and finds one around where I stand', () => {
+  it('makes a home only on flat, empty grass that is on no plot, a tile from other homes, and finds one around where I stand', () => {
     const is = flat(14);
     expect(siteDeny(is, 6, 6)).toBeNull();
     expect(siteDeny(is, 9, 9)).toBe('site'); // runs off the island
     is.plots[0].owner = { fp: 'owner', name: 'Mika', motto: '' };
     expect(siteDeny(is, 3, 3)).toBe('taken'); // overlaps the plot at 0,0
-    expect(siteNear(is, 7, 7)).toEqual([6, 5]); // as near the middle as it goes beside the plot
+    expect(siteDeny(is, 6, 0)).toBe('near'); // right beside it
+    expect(siteDeny(is, 6, 6)).toBe('near'); // corner to corner
+    expect(siteNear(is, 7, 7)).toEqual([7, 5]); // as near the middle as it goes, a tile away from the plot
     at(is, 8, 8)!.i = 'tree';
     expect(siteDeny(is, 6, 6)).toBe('site');
     at(is, 8, 8)!.i = undefined;
@@ -304,6 +322,12 @@ describe('building', () => {
     expect(8 < sx || 8 > sx + 5 || 8 < sy || 8 > sy + 5).toBe(true);
     for (let y = 0; y < 14; y++) for (let x = 0; x < 14; x++) if (Math.max(Math.abs(x - 7), Math.abs(y - 7)) < 6) at(is, x, y)!.i = 'flower';
     expect(siteNear(is, 7, 7)).toBeNull();
+    // a flat hilltop will do; a square on two levels will not
+    const hill = flat(8);
+    for (const t of hill.tiles) t.b = ['stone', 'grass'];
+    expect(siteDeny(hill, 1, 1)).toBeNull();
+    at(hill, 3, 3)!.b = ['grass'];
+    expect(siteDeny(hill, 1, 1)).toBe('site');
   });
 
   it('lays a carpet into a room floor, and keeps marble and the other request blocks locked until unlocked', () => {

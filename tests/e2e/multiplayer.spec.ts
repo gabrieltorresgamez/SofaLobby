@@ -111,7 +111,12 @@ test.describe('step 2 and 3: players together, chat and social', () => {
       const inPlot = (x: number, y: number) => is.plots.some((p: { x: number; y: number }) => x >= p.x && y >= p.y && x < p.x + 6 && y < p.y + 6);
       for (let r = 2; r < 8; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
         const x = m.x + dx, y = m.y + dy;
-        if ([0, 1].every((d) => ok(x + d, y) && ok(x + d, y + 1) && !inPlot(x + d, y))) return [x, y];
+        // nothing higher than the ground in front, so a tap on the sofa lands on it
+        const low = (fx: number, fy: number) => { const t = is.tiles[fy * is.w + fx]; return t && (t.b.length === 1 || (t.b.length === 2 && t.b[1] === 'path')) && (!t.i || t.i === 'flower'); };
+        const front = [[2, 0], [2, 1], [0, 2], [1, 2], [2, 2]].every(([fx, fy]) => low(x + fx, y + fy));
+        // and a tap on it lands on it, not on Ben
+        const hit = (tx: number, ty: number) => { const s = h.tile(tx, ty); const p = h.pickAt(s.x, s.y); return p && p[0] === tx && p[1] === ty; };
+        if (front && [0, 1].every((d) => ok(x + d, y) && ok(x + d, y + 1) && !inPlot(x + d, y) && hit(x + d, y))) return [x, y];
       }
       return null;
     });

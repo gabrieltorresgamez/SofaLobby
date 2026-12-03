@@ -61,7 +61,7 @@
 //   weather {kind}                                clear, clouds, fog, rain, snow or storm; null when off
 //   weather-city {city}                           to the host only: the city the weather follows ("" when off)
 
-import { COLOURS, HATS, LIMITS, PET_COLOURS, PETS, RARES, SIZES, SKIN_TONES, type Size } from './content.ts';
+import { COLOURS, HATS, LIMITS, MAX_HOMES, PET_COLOURS, PETS, RARES, SIZES, SKIN_TONES, type Size } from './content.ts';
 import type { DoorMode, Island, Plot, Tile } from './island.ts';
 
 export interface Char { name: string; skin: number; colour: string; hat: string; motto: string }
@@ -83,7 +83,7 @@ export interface PlayerView extends Char {
 export interface Villager { name: string; x: number; y: number; ask: string; n: number }
 
 export type ClientMsg =
-  | { type: 'create'; key: string; char: Char; name: string; size: Size }
+  | { type: 'create'; key: string; char: Char; name: string; size: Size; seed?: number } // seed: the island the host saw in the preview
   | { type: 'load'; key: string; char: Char; save: unknown }
   | { type: 'join'; key: string; char: Char; code: string }
   | { type: 'walk' | 'sit' | 'enter' | 'use'; x: number; y: number }
@@ -125,7 +125,7 @@ export type ServerMsg =
   | { type: 'code'; code: string }
   | { type: 'host' }
   | { type: 'villager'; villager: Villager | null }
-  | { type: 'gift'; item: string; from: string }
+  | { type: 'gift'; item: string; from: string } // from 'chest': found in a little island's chest
   | { type: 'offer'; from: string; give: string; want: string }
   | { type: 'traded'; with: string; got: string; gave: string }
   | { type: 'weather'; kind: string | null }
@@ -162,7 +162,7 @@ const validChar: V = (v) => {
 };
 
 const SHAPES: Record<string, Record<string, V>> = {
-  create: { key: re(KEY_RE), char: validChar, name: str(LIMITS.islandName, 1), size: oneOf(() => Object.keys(SIZES)) },
+  create: { key: re(KEY_RE), char: validChar, name: str(LIMITS.islandName, 1), size: oneOf(() => Object.keys(SIZES)), seed: opt(int(0, 2 ** 32 - 1)) },
   load: { key: re(KEY_RE), char: validChar, save: obj },
   join: { key: re(KEY_RE), char: validChar, code: re(CODE_RE) },
   walk: { x: coord, y: coord },
@@ -178,7 +178,7 @@ const SHAPES: Record<string, Record<string, V>> = {
   act: { kind: oneOf(() => ['wave', 'dance']) },
   char: { char: validChar },
   claim: { x: coord, y: coord },
-  free: { plot: int(0, LIMITS.plots - 1) },
+  free: { plot: int(0, MAX_HOMES - 1) },
   rights: { id: re(ID_RE), on: bool },
   nobuild: { id: re(ID_RE), on: bool },
   answer: { id: re(ID_RE), on: bool },
@@ -186,7 +186,7 @@ const SHAPES: Record<string, Record<string, V>> = {
   door: { mode: oneOf(() => ['open', 'bell', 'locked']) },
   kick: { id: re(ID_RE) },
   ban: { id: re(ID_RE) },
-  hand: { plot: int(0, LIMITS.plots - 1), id: re(ID_RE) },
+  hand: { plot: int(0, MAX_HOMES - 1), id: re(ID_RE) },
   offer: { id: re(ID_RE), give: oneOf(() => ['', ...RARES()]), want: oneOf(() => ['', ...RARES()]) },
   deal: { id: re(ID_RE), on: bool },
   weather: { city: str(60) },

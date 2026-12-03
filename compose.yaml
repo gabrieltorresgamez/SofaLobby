@@ -6,7 +6,7 @@ services:
       - "8080:8080"
     environment:
       PORT: 8080
-      MAX_PLAYERS: 6
+      MAX_PLAYERS: 10
       MAX_ISLANDS: 20
       ISLAND_EXPIRY_SECONDS: 600
       AUTOSAVE_SECONDS: 60

@@ -1,12 +1,12 @@
 # Sofa Lobby
 
-![A small island by the sea with a wooden house with windows and a porch roof, trees and a fenced flower garden. Two players chat on a red sofa while a third waits under the porch.](client/public/preview.png)
+![A small island by the sea with grassy terraces, a wooden house with windows and a porch roof, trees, a fenced flower garden and the notice board. Two players chat on a red sofa while a third waits under the porch.](client/public/preview.png)
 
-A small blocky island that 2–6 friends build together in the browser. One person creates the island and shares its link. The others join from any device. The full plan is in [PLAN.md](PLAN.md).
+A small blocky island that 2–10 friends build together in the browser. One person creates the island and shares its link. The others join from any device. The full plan is in [PLAN.md](PLAN.md).
 
 There is no database. The server keeps each running island in memory only. The host keeps the island as a save file, and the host's browser also keeps an autosave.
 
-On the island, players build with blocks, water and furniture, sit together, chat in speech bubbles and keep a pet that makes small wishes. A plot owner has a room behind their door. Gates, switches, teleporters and one-way tiles let players make little games. Villagers visit with a wish for the island and thank everyone with rare golden items, which players trade. Night follows each player's own clock. The host can let the weather follow a real city, and everyone can turn the view and switch sound and music on or off.
+Islands come in four sizes, from small to huge, as one island or several, with hills, rivers and little islands to reach by bridge. On the island, players build with blocks, water and furniture, swim in shallow water, sit together, chat in speech bubbles and keep a pet that makes small wishes. A plot owner has a room behind their door. Gates, switches, teleporters and one-way tiles let players make little games. Villagers visit with a wish for the island and thank everyone with rare golden items, which players trade. Night follows each player's own clock. The host can let the weather follow a real city, and everyone can turn the view and switch sound and music on or off.
 
 ## Run it
 
@@ -31,7 +31,7 @@ All settings are environment variables. Every one is optional.
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `PORT` | 8080 | Port for the page, `/healthz` and the game socket `/ws` |
-| `MAX_PLAYERS` | 6 | Players on one island |
+| `MAX_PLAYERS` | 10 | Players on one island. An island never takes more players than it has homes: 4 on a small island, 6 on a medium or large one, 10 on a huge one |
 | `MAX_ISLANDS` | 20 | Islands running at once, to protect the server's memory |
 | `ISLAND_EXPIRY_SECONDS` | 600 | How long an island stays after the last player leaves |
 | `AUTOSAVE_SECONDS` | 60 | How often the host's browser gets an autosave |

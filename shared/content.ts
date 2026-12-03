@@ -16,7 +16,8 @@ export interface ItemDef {
   name: string;
   label: string;
   colour: string;
-  shape: 'tree' | 'flower' | 'sofa' | 'bench' | 'table' | 'fence' | 'board' | 'door' | 'lantern' | 'gate' | 'switch' | 'pad' | 'arrow' | 'box';
+  shape: 'tree' | 'flower' | 'sofa' | 'bench' | 'table' | 'fence' | 'board' | 'door' | 'lantern' | 'gate' | 'switch' | 'pad' | 'arrow' | 'box'
+    | 'rock' | 'bush' | 'reeds' | 'chest';
   walk?: boolean; // characters can step onto it
   seat?: boolean;
   group?: string; // requests can count a group, e.g. every flower colour
@@ -39,6 +40,7 @@ export interface RequestDef {
   rare?: string; // every player on the island gets one of these rare items when it is done
   after?: string; // shows, and counts, only once this request is done
   minPlayers?: number;
+  sizes?: Size[]; // shows only on islands of these sizes
 }
 
 export const BLOCKS: BlockDef[] = [
@@ -93,6 +95,13 @@ export const ITEMS: ItemDef[] = [
   { name: 'golden-bench', label: 'Golden bench', colour: GOLD, shape: 'bench', rare: true, seat: true, height: 0.7 },
   { name: 'golden-lantern', label: 'Golden lantern', colour: GOLD, shape: 'lantern', rare: true, height: 1.3 },
   { name: 'door', label: 'Door', colour: '#5a3a1c', shape: 'door', inWall: true, height: 1.6 },
+  // wild things the generator puts on the island: anyone can clear them, and a request unlocks them for building
+  { name: 'rock', label: 'Rock', colour: '#9c9c92', shape: 'rock', unlock: 'wild', height: 0.5 },
+  { name: 'bush', label: 'Bush', colour: '#5cbf68', shape: 'bush', unlock: 'wild', height: 0.7 },
+  { name: 'reeds', label: 'Reeds', colour: '#5cbf68', shape: 'reeds', walk: true, unlock: 'wild', height: 0.6 },
+  // on each little island, opened once for a rare item
+  { name: 'chest', label: 'Chest', colour: '#d49a5c', shape: 'chest', fixed: true, height: 0.6 },
+  { name: 'chest-open', label: 'Open chest', colour: '#d49a5c', shape: 'chest', fixed: true, of: 'chest', height: 0.6 },
   { name: 'exit', label: 'Way out', colour: '#5a3a1c', shape: 'door', fixed: true, height: 1.6 }, // in every room
 ];
 
@@ -165,22 +174,28 @@ export const REQUESTS: RequestDef[] = [
   { id: 'sofa', text: 'Two players sit on a sofa together', goal: 1, when: { event: 'sofa-together' }, reward: "A star next to the island's name", unlocks: ['star'], minPlayers: 2 },
   { id: 'dance', text: 'Two players dance at the same time', goal: 1, when: { event: 'dance-together' }, reward: 'The marble block', unlocks: ['marble'], minPlayers: 2, after: 'sofa' },
   { id: 'visit', text: 'Visit a room with a friend', goal: 1, when: { event: 'visit' }, reward: 'A golden bench for everyone here', unlocks: [], rare: 'golden-bench', minPlayers: 2, after: 'home' },
+  // out at sea, on the islands big enough to have little islands
+  { id: 'islet', text: 'Build a bridge to a little island and open its chest', goal: 1, when: { event: 'chest' }, reward: 'Rocks, bushes and reeds to build with', unlocks: ['wild'], sizes: ['large', 'huge'] },
 ];
 
-/** A request shows, and counts, once the one it comes after is done. */
-export function requestOpen(r: RequestDef, progress: Record<string, number>): boolean {
+/** A request shows, and counts, on islands of its sizes, once the one it comes after is done. */
+export function requestOpen(r: RequestDef, progress: Record<string, number>, size: Size): boolean {
+  if (r.sizes && !r.sizes.includes(size)) return false;
   const a = r.after ? REQUESTS.find((q) => q.id === r.after) : undefined;
   return !a || (progress[a.id] ?? 0) >= a.goal;
 }
 
-export const LIMITS = { name: 16, motto: 40, chat: 120, islandName: 24, stack: 256, hearing: 8, plots: 6, plotSize: 6, room: 8 };
+export const LIMITS = { name: 16, motto: 40, chat: 120, islandName: 24, stack: 256, hearing: 8, plotSize: 6, room: 8 };
 
+/** Each size has room for its number of homes, and takes that many players: one home each. */
 export const SIZES = {
-  small: { label: 'Small', grid: 32, players: '2–3' },
-  medium: { label: 'Medium', grid: 48, players: '3–5' },
-  large: { label: 'Large', grid: 64, players: '5–6' },
+  small: { label: 'Small', grid: 32, players: '2–3', homes: 4 },
+  medium: { label: 'Medium', grid: 48, players: '3–5', homes: 6 },
+  large: { label: 'Large', grid: 64, players: '5–6', homes: 6 },
+  huge: { label: 'Huge', grid: 96, players: '6–10', homes: 10 },
 } as const;
 export type Size = keyof typeof SIZES;
+export const MAX_HOMES = Math.max(...Object.values(SIZES).map((s) => s.homes));
 
 export const block = (name: string) => BLOCKS.find((b) => b.name === name);
 export const item = (name: string) => ITEMS.find((i) => i.name === name);

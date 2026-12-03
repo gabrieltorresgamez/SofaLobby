@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { at, EXIT, gridOf, isShared, isWater, plotAt, walkable, type Island } from '../../shared/island.ts';
+import { at, EXIT, findPath, generate, gridOf, isShared, isWater, plotAt, shallow, walkable, type Island } from '../../shared/island.ts';
 import type { Char, ServerMsg } from '../../shared/protocol.ts';
 import { toSave } from '../../shared/save.ts';
-import { VILLAGERS, WISHES } from '../../shared/content.ts';
+import { LIMITS, VILLAGERS, WISHES } from '../../shared/content.ts';
 import { Lobby, weatherKind, type Game, type Settings } from '../../server/game.ts';
 
 const key = (c: string) => c.repeat(64);
@@ -44,11 +44,12 @@ function world(cfg: Partial<Settings> = {}, getJson = async (_url: string): Prom
   return { lobby, logs, client, host, join, game, advance };
 }
 
-/** A free shared grass tile with nothing on it, away from everyone. */
+/** A free shared grass tile with nothing on it, away from everyone, and off the patches kept for homes. */
 function freeTile(is: Island, ok: (x: number, y: number) => boolean = () => true): [number, number] {
+  const patch = (x: number, y: number) => is.plots.some((p) => x >= p.x && y >= p.y && x < p.x + LIMITS.plotSize && y < p.y + LIMITS.plotSize);
   for (let y = 0; y < is.w; y++) for (let x = 0; x < is.w; x++) {
     const t = at(is, x, y)!;
-    if (!isWater(t) && t.b.length === 1 && t.b[0] === 'grass' && !t.i && isShared(is, x, y) && plotAt(is, x, y) < 0 && ok(x, y)) return [x, y];
+    if (!isWater(t) && t.b.length === 1 && t.b[0] === 'grass' && !t.i && isShared(is, x, y) && !patch(x, y) && ok(x, y)) return [x, y];
   }
   throw new Error('no free tile');
 }
@@ -97,6 +98,22 @@ describe('islands and joining', () => {
     w.join(code, 'd', 'Mika');
     const third = w.join(code, 'e', 'Kai');
     expect(third.last('fail')).toMatchObject({ reason: 'full', cap: 2 });
+  });
+
+  it('takes one player for each home on the island, and never more than the server allows', () => {
+    for (const [size, max, cap] of [['small', 10, 4], ['medium', 10, 6], ['huge', 10, 10], ['huge', 8, 8]] as const) {
+      const w = world({ maxPlayers: max });
+      const code = w.host('0', 'Host', size).last('welcome')!.code;
+      for (let i = 1; i < cap; i++) expect(w.join(code, '123456789abcdef'[i], `P${i}`).last('welcome')).toBeDefined();
+      expect(w.join(code, 'f', 'Late').last('fail')).toMatchObject({ reason: 'full', cap });
+    }
+  });
+
+  it('makes the island the host saw in the preview, from its seed', () => {
+    const w = world();
+    const c = w.client();
+    c.send({ type: 'create', key: key('a'), char: ch('Host'), name: 'Seeded', size: 'huge', seed: 1234 });
+    expect(w.game().island.tiles).toEqual(generate(1234, 'huge', 'Seeded', 'x').tiles);
   });
 
   it('caps running islands to protect memory', () => {
@@ -285,6 +302,39 @@ describe('walking, sitting and building', () => {
     expect(at(g.island, x + 3, y)!.i).toBe('gate-open');
     h.send({ type: 'use', x: x + 2, y });
     expect(h.last('deny')).toMatchObject({ reason: 'blocked' });
+  });
+
+  it('swims in shallow water by the shore, but not out to sea', () => {
+    const { h, g } = w0();
+    const me = g.players.get(h.id)!;
+    expect(isWater(at(g.island, 0, 0)!)).toBe(true);
+    h.send({ type: 'walk', x: 0, y: 0 });
+    expect(h.last('deny')).toMatchObject({ reason: 'blocked' });
+    let swim: [number, number] | undefined;
+    for (let y = 0; y < g.island.w && !swim; y++) for (let x = 0; x < g.island.w && !swim; x++) {
+      if (shallow(g.island, x, y) && findPath(g.island, [me.x, me.y], [x, y])) swim = [x, y];
+    }
+    h.send({ type: 'walk', x: swim![0], y: swim![1] });
+    expect([me.x, me.y]).toEqual(swim);
+  });
+
+  it('opens a little island\'s chest once, for the first player there, with a rare item and a request done', () => {
+    const w = world();
+    const h = w.host('a', 'Host', 'large');
+    const g = w.game();
+    const i = g.island.tiles.findIndex((t) => t.i === 'chest');
+    const [x, y] = [i % g.island.w, (i / g.island.w) | 0];
+    h.send({ type: 'use', x, y });
+    expect(h.last('deny')).toMatchObject({ reason: 'far' });
+    put(g, h.id, x + 1, y);
+    h.send({ type: 'use', x, y });
+    expect(at(g.island, x, y)!.i).toBe('chest-open');
+    expect(h.last('gift')).toMatchObject({ from: 'chest' });
+    expect(Object.values(g.island.bags[g.players.get(h.id)!.fp])).toEqual([1]);
+    expect(h.last('requests')).toMatchObject({ done: 'islet' });
+    expect(g.island.unlocked).toContain('wild');
+    h.send({ type: 'use', x, y });
+    expect(h.last('deny')).toMatchObject({ reason: 'chest-empty' });
   });
 
   it('sends a walk that ends on a teleporter on to the next free one', () => {
@@ -575,6 +625,11 @@ describe('plots, keys and roles', () => {
     expect(h.last('deny')).toMatchObject({ reason: 'taken' }); // that land is Mika's
     h.send({ type: 'claim', x: 0, y: 0 });
     expect(h.last('deny')).toMatchObject({ reason: 'site' }); // the sea
+    const { x: px, y: py } = g.island.plots[0];
+    const ground = at(g.island, px, py)!.b;
+    for (let y = py; y < py + LIMITS.plotSize; y++) for (let x = px + LIMITS.plotSize; x < px + 2 * LIMITS.plotSize; x++) Object.assign(at(g.island, x, y)!, { b: [...ground], i: undefined });
+    h.send({ type: 'claim', x: px + LIMITS.plotSize, y: py });
+    expect(h.last('deny')).toMatchObject({ reason: 'near' }); // flat grass, but right beside Mika's home
     const p = g.island.plots[0];
     h.send({ type: 'place', x: p.x + 1, y: p.y + 1, thing: 'wood' });
     expect(h.last('deny')).toMatchObject({ reason: 'plot', name: 'Mika' });
@@ -586,11 +641,11 @@ describe('plots, keys and roles', () => {
     expect(h.last('deny')).toMatchObject({ reason: 'plot' });
   });
 
-  it('says so when all six plots are taken', () => {
+  it('says so when all the homes are taken, and refuses plots the island does not have', () => {
     const w = world();
     const h = w.host();
     const code = h.last('welcome')!.code;
-    const players = ['b', 'c', 'd', 'e', 'f'].map((k, i) => w.join(code, k, `P${i}`));
+    const players = ['b', 'c', 'd'].map((k, i) => w.join(code, k, `P${i}`)); // a small island has four homes
     const g = w.game();
     [h, ...players].forEach((c, i) => c.send(home(g, i)));
     h.session.closed();
@@ -598,6 +653,11 @@ describe('plots, keys and roles', () => {
     late.send({ type: 'claim', x: 3, y: 3 });
     expect(late.last('deny')).toMatchObject({ reason: 'plots-full' });
     expect(players[0].last('plots')!.plots.every((p) => p.owner)).toBe(true);
+    const small = w0(); // there is no fifth home to free or hand over
+    small.h.send({ type: 'free', plot: 4 });
+    expect(small.h.last('deny')).toMatchObject({ reason: 'host' });
+    small.h.send({ type: 'hand', plot: 4, id: small.j.id });
+    expect(small.h.last('deny')).toMatchObject({ reason: 'hand' });
   });
 
   it('gives the plot back only to the matching key, under any name', () => {
@@ -911,8 +971,9 @@ describe('idle, autosave and saving', () => {
     expect(toSave(w2.game().island)).toEqual(original);
     const back = w2.join(loader.last('welcome')!.code, 'b', 'Mika');
     const p = w2.game().island.plots[0];
+    const ground = [...at(w2.game().island, p.x, p.y)!.b]; // a home further out can be up on a hill
     back.send({ type: 'place', x: p.x, y: p.y, thing: 'wood' });
-    expect(at(w2.game().island, p.x, p.y)!.b).toEqual(['grass', 'wood']);
+    expect(at(w2.game().island, p.x, p.y)!.b).toEqual([...ground, 'wood']);
   });
 
   it('refuses a broken save file with the reason', () => {

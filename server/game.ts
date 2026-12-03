@@ -1,7 +1,7 @@
 // Running islands and every server check, in one place. Players' devices are never trusted:
 // each message is parsed, rate limited, stamped with its sender and checked against the rules.
 
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { AIR, ASKS, BAG_MAX, item, LIMITS, RARES, REQUESTS, requestMatches, requestOpen, VILLAGERS, WATER, WISHES, type Size } from '../shared/content.ts';
 import {
   at, base, canBuildAt, canStep, EXIT, findPath, generate, gridOf, isShared, newRoom, placeDeny, place, plotAt, remove, removeDeny, run, siteDeny, spawnTile, swaps,
@@ -23,7 +23,7 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
-  maxPlayers: 6, maxIslands: 20, expiryMs: 10 * 60_000, autosaveMs: 60_000, idleMs: 120_000, ratePerSec: 15, rateBurst: 40, wishMs: 120_000, villagerMs: 300_000,
+  maxPlayers: 10, maxIslands: 20, expiryMs: 10 * 60_000, autosaveMs: 60_000, idleMs: 120_000, ratePerSec: 15, rateBurst: 40, wishMs: 120_000, villagerMs: 300_000,
 };
 
 export interface Conn { send(text: string): void; close(): void }
@@ -181,7 +181,7 @@ class Session {
     if (msg.type === 'create' || msg.type === 'load') {
       let island: Island | string;
       if (msg.type === 'create') {
-        island = generate(randomBytes(4).readUInt32LE(), msg.size as Size, msg.name, hex(16));
+        island = generate(msg.seed ?? randomBytes(4).readUInt32LE(), msg.size as Size, msg.name, hex(16));
       } else {
         island = fromSave(msg.save);
         if (typeof island === 'string') return this.fail('save', { detail: island });
@@ -195,7 +195,7 @@ class Session {
       return this.reject('state');
     }
     const res = game.join(this, msg.key, msg.char);
-    if (typeof res === 'string') return this.fail(res, res === 'full' ? { cap: L.cfg.maxPlayers } : {});
+    if (typeof res === 'string') return this.fail(res, res === 'full' ? { cap: game.cap() } : {});
     this.game = game;
     this.player = res;
   }
@@ -283,13 +283,18 @@ export class Game {
     return [...this.players.values()].filter((q) => q.room === room);
   }
 
+  /** The most players at once: one per home on this size of island, and never more than the server allows. */
+  cap() {
+    return Math.min(this.lobby.cfg.maxPlayers, this.island.plots.length); // one home each
+  }
+
   join(s: Session, key: string, char: Char): Player | FailReason {
     const fp = fingerprint(this.island.id, key);
     if (this.bans.has(fp)) return 'removed';
     const same = [...this.players.values()].find((p) => p.fp === fp);
     // the same device again (another tab, or a reconnect before the old socket closed)
     if (same) this.remove(same, 'elsewhere');
-    if (this.players.size >= this.lobby.cfg.maxPlayers) return 'full';
+    if (this.players.size >= this.cap()) return 'full';
     if ([...this.players.values()].some((p) => sameName(p.char.name, char.name))) return 'name';
     const [x, y] = spawnTile(this.island, (tx, ty) => this.occupied(tx, ty, -1));
     const p: Player = {
@@ -378,8 +383,20 @@ export class Game {
       case 'use': {
         // a switch: it flips, and the gates near it in the same area open or close with it
         const t = at(g, m.x, m.y);
-        if (!t?.i || item(t.i)?.shape !== 'switch') return this.deny(p, 'blocked', { x: m.x, y: m.y });
+        const shape = t?.i ? item(t.i)?.shape : undefined;
+        if (!t?.i || (shape !== 'switch' && shape !== 'chest')) return this.deny(p, 'blocked', { x: m.x, y: m.y });
         if (!near(p, m.x, m.y)) return this.deny(p, 'far', { x: m.x, y: m.y });
+        if (shape === 'chest') {
+          // a little island's chest opens once, for whoever gets there first: a rare item for their bag
+          if (t.i !== 'chest') return this.deny(p, 'chest-empty', { x: m.x, y: m.y });
+          t.i = 'chest-open';
+          this.tileChanged(p, p.room, m.x, m.y);
+          const rares = RARES();
+          const prize = rares[randomInt(rares.length)];
+          this.bagAdd(p.fp, prize);
+          this.send(p, { type: 'gift', item: prize, from: 'chest' });
+          return this.progress({ event: 'chest' });
+        }
         const on = t.i === 'switch';
         t.i = on ? 'switch-on' : 'switch';
         this.tileChanged(p, p.room, m.x, m.y);
@@ -529,7 +546,7 @@ export class Game {
         return this.tellPlayer(p);
       }
       case 'claim': {
-        // a home on any flat, empty grass, in the first free one of the six plot slots
+        // a home on any flat, empty grass, in the first free one of the island's plot slots
         if (this.plotOf(p.fp)) return this.deny(p, 'hasplot');
         const i = is.plots.findIndex((pl) => !pl.owner);
         if (i < 0) return this.deny(p, 'plots-full');
@@ -559,7 +576,7 @@ export class Game {
       case 'free': {
         // the owner gives up their home, or the host frees it. What stands on it becomes shared land.
         const plot = is.plots[m.plot];
-        if (!plot.owner || (plot.owner.fp !== p.fp && p.fp !== this.hostFp)) return this.deny(p, 'host');
+        if (!plot?.owner || (plot.owner.fp !== p.fp && p.fp !== this.hostFp)) return this.deny(p, 'host');
         // rare items on the plot and in its room go back into the old owner's bag
         const owner = plot.owner.fp;
         const back = (g2: Island, x: number, y: number) => {
@@ -606,7 +623,7 @@ export class Game {
       case 'hand': {
         const plot = is.plots[m.plot];
         const to = this.players.get(m.id);
-        if (!plot.owner || !to || this.plotOf(to.fp)) return this.deny(p, 'hand'); // a free slot is no land to hand over
+        if (!plot?.owner || !to || this.plotOf(to.fp)) return this.deny(p, 'hand'); // a free slot is no land to hand over
         plot.owner = { fp: to.fp, name: to.char.name, motto: to.char.motto };
         return this.broadcast({ type: 'plots', plots: this.publicPlots() });
       }
@@ -852,7 +869,7 @@ export class Game {
     let done: string | undefined;
     for (const r of REQUESTS) {
       const n = is.progress[r.id] ?? 0;
-      if (n >= r.goal || !requestOpen(r, is.progress) || !requestMatches(r, ev)) continue;
+      if (n >= r.goal || !requestOpen(r, is.progress, is.size) || !requestMatches(r, ev)) continue;
       is.progress[r.id] = n + 1;
       changed = true;
       if (n + 1 >= r.goal) {

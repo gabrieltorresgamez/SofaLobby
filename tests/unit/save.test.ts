@@ -16,6 +16,19 @@ const is = () => {
 };
 
 describe('save file', () => {
+  it('keeps the six homes of a small island made before small islands had four, and refuses too few or too many', () => {
+    const s = toSave(is());
+    const six = structuredClone(s);
+    six.island.plots.push(...structuredClone(s.island.plots.slice(1, 3)));
+    expect(six.island.plots).toHaveLength(6);
+    expect((fromSave(six) as Island).plots).toHaveLength(6);
+    for (const n of [3, 11]) {
+      const odd = structuredClone(s);
+      odd.island.plots = Array.from({ length: n }, () => structuredClone(s.island.plots[1]));
+      expect(fromSave(odd)).toMatch(/plots/);
+    }
+  });
+
   it('loads back into the identical island', () => {
     const a = is();
     const back = fromSave(JSON.parse(JSON.stringify(toSave(a))));
@@ -56,7 +69,7 @@ describe('save file', () => {
     expect(bad((c) => { c.island.tiles[0] = 'air,grass'; })).toMatch(/damaged/); // a gap is never first or last
     expect(bad((c) => { c.island.tiles[0] = 'grass,air'; })).toMatch(/damaged/);
     expect(bad((c) => { c.island.tiles.pop(); })).toMatch(/tile count/);
-    expect(bad((c) => { c.island.size = 'huge' as 'small'; })).toMatch(/size/);
+    expect(bad((c) => { c.island.size = 'vast' as 'small'; })).toMatch(/size/);
     expect(bad((c) => { c.island.plots[0].owner!.fp = 'nope'; })).toMatch(/owner/);
     expect(bad((c) => { c.island.plots[0].owner!.name = 'x'.repeat(50); })).toMatch(/owner name/);
     expect(bad((c) => { c.island.plots[1].x = 999; })).toMatch(/plot position/);

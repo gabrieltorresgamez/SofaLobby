@@ -44,8 +44,12 @@ export async function player(browser: Browser, o: { name?: string; phone?: boole
   return { page, errors, foreign, close: () => ctx.close() };
 }
 
-export async function createIsland(page: Page, name = 'Test Isle', size: 'small' | 'medium' | 'large' = 'small') {
+/** Tests build on the same island each time, so a hill or a wood in an odd place cannot make one fail now and then. */
+export const SEED = 1;
+
+export async function createIsland(page: Page, name = 'Test Isle', size: 'small' | 'medium' | 'large' | 'huge' = 'small', seed = SEED) {
   await page.goto('/');
+  await page.evaluate((s) => (window as any).__sofa.setSeed(s), seed);
   await page.getByLabel('Island name').fill(name);
   await page.locator(`input[name="size"][value="${size}"]`).check({ force: true });
   await page.getByRole('button', { name: 'Create island' }).click();
@@ -95,7 +99,7 @@ export async function tapTile(page: Page, x: number, y: number, how: 'mouse' | '
  * A tile near the player that is free grass on shared land (or anywhere when `plotOk`), drawn on screen clear of the
  * buttons, with no character on it, and where nothing stands in front of it.
  */
-export async function nearTile(page: Page, o: { minDist?: number; maxDist?: number; avoid?: [number, number][]; plotOk?: boolean; inside?: [number, number, number, number] } = {}) {
+export async function nearTile(page: Page, o: { minDist?: number; maxDist?: number; avoid?: [number, number][]; plotOk?: boolean; inside?: [number, number, number, number]; free?: [number, number][] } = {}) {
   return page.evaluate(async (o) => {
     await new Promise(requestAnimationFrame); // the camera after a turn or zoom
     const h = (window as any).__sofa;
@@ -109,7 +113,8 @@ export async function nearTile(page: Page, o: { minDist?: number; maxDist?: numb
       const d = Math.abs(x - m.x) + Math.abs(y - m.y);
       if (d < (o.minDist ?? 2) || d > (o.maxDist ?? 6)) continue;
       const t = is.tiles[y * is.w + x];
-      if (t.b.length !== 1 || t.b[0] !== 'grass' || t.i || taken.has(`${x},${y}`)) continue;
+      const grass = (gx: number, gy: number) => { const g = is.tiles[gy * is.w + gx]; return g && g.b.length === 1 && g.b[0] === 'grass' && !g.i && !taken.has(`${gx},${gy}`); };
+      if (!grass(x, y) || !(o.free ?? []).every(([dx, dy]) => grass(x + dx, y + dy))) continue;
       if (!o.plotOk && !o.inside && inPlot(x, y)) continue;
       if (o.inside && (x < o.inside[0] || y < o.inside[1] || x > o.inside[2] || y > o.inside[3])) continue;
       if ((o.avoid ?? []).some(([ax, ay]) => Math.abs(ax - x) + Math.abs(ay - y) < 2)) continue;
@@ -117,7 +122,8 @@ export async function nearTile(page: Page, o: { minDist?: number; maxDist?: numb
       let clear = true;
       for (const [dx, dy] of [[1, 1], [1, 0], [0, 1], [2, 2], [2, 1], [1, 2]]) {
         const f = is.tiles[(y + dy) * is.w + (x + dx)];
-        if (f && (f.b.length > 1 || (f.i && f.i !== 'flower'))) clear = false;
+        const flush = f && f.b.length === 2 && f.b[1] === 'path'; // a path lies flush in the grass
+        if (f && ((f.b.length > 1 && !flush) || (f.i && f.i !== 'flower'))) clear = false;
       }
       if (!clear) continue;
       const s = h.tile(x, y);

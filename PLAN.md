@@ -4,7 +4,7 @@ Dec 3, 2026 · @Gabriel Torres Gamez
 
 ## Pitch
 
-Sofa Lobby is a small blocky island that 2–6 friends build together in the browser, with the feel of an old Habbo-style chat room. One person creates the island and the others join by link, from any device. Everyone has a character with a home and pets.
+Sofa Lobby is a small blocky island that 2–10 friends build together in the browser, with the feel of an old Habbo-style chat room. One person creates the island and the others join by link, from any device. Everyone has a character with a home and pets.
 
 It is a chill game: no timer, no enemies and no way to lose. There is no database. The server keeps a running island in memory only, and the host keeps it as a save file.
 
@@ -48,17 +48,22 @@ Decisions already made by this list:
 The world is a block grid of flat-shaded blocks with a dark ink outline, seen from an angled view that turns in quarter turns on the island. Rooms are always seen from the front.
 
 - The island is one shared outdoor world. The host picks its size when creating it.
-- A new island is generated from a random seed: a rounded landmass with a beach, one or two hills, a pond, some trees and flowers, six flat, empty patches that are good spots for homes, and a notice board in the middle.
+- A new island is generated from a random seed. It is one island, or two, three or more islands a swim or a bridge apart: a small island is always one, a medium one can be two, a large one up to three, and a huge one one, three or many. The land rolls in terraces one level at a time, from smooth noise, with flat hilltops on medium and larger islands, woods and meadows, beaches of varying width, stretches of rocky shore in stone, ponds and a river that winds to the sea with a bridge where it cuts the land in two. Rocks, bushes and reeds stand by the water.
+- The village is a 7 by 7 green at ground level with the notice board on a square of path in its middle. Footpaths run from the green to the patches for homes. Large and huge islands have one or more little islands with a chest, out of swimming reach.
+- Every new island keeps these rules, and a unit test checks them on several seeds of every size: the outer ring of the grid is sea, neighbouring tiles differ by at most one level, every patch for a home is flat and empty and can be walked to from the notice board, every bridge can be reached, and the chests cannot. An island that breaks a rule is made again from the next seed, and after 30 tries the generator makes a plainer one.
 - Each player's home is a plot on the island, and each plot has one room behind a house door. The first version had no rooms. They were the first feature after 1.0 (see Rooms).
 - The look uses dark outlines and a small colour palette. All designs are original.
 
-| Island size | Grid | Land tiles (estimate) | Suggested players |
-| --- | --- | --- | --- |
-| Small | 32×32 | About 370 | 2–3 |
-| Medium (default) | 48×48 | About 830 | 3–5 |
-| Large | 64×64 | About 1,500 | 5–6 |
+| Island size | Grid | Homes | Land tiles (average of 20 islands) | Suggested players |
+| --- | --- | --- | --- | --- |
+| Small | 32×32 | 4 | About 600 | 2–3 |
+| Medium (default) | 48×48 | 6 | About 1,000 | 3–5 |
+| Large | 64×64 | 6 | About 1,400 | 5–6 |
+| Huge | 96×96 | 10 | About 3,100 | 6–10 |
 
-The player numbers are a suggestion shown when creating the island, not a limit. Every size allows up to 6 players.
+The player numbers are a suggestion shown when creating the island, not a limit. The server allows up to 10 players on an island, and never more than the island has homes. A player who joins receives about 14 KB of tiles on a small island and about 116 KB on a huge one. The save files are about 10 KB and 56 KB.
+
+A size of 128 by 128 was tried and left out: it was too large for a group of friends to meet on.
 
 How the world is built:
 
@@ -75,6 +80,7 @@ How the world is built:
 - Water is the lowest level. In the first version it could not be placed or removed. Now the Water entry in the build bar turns a tile with one block and no item into water, and any block built on water fills it. Changing the ground does not need water: ground is painted over ground. Only a bridge goes on water at the edge: the outer ring of the grid stays sea, so the island cannot grow to the border. Rooms have no water. Undo works both ways.
 - Items stand on top of a stack: tree, flower, sofa, bench, table, fence, lantern and door, plus the game parts and rare items in Goals and play. A sofa is roof coral and seats one player per tile, and sofas placed side by side join into one long sofa. Fences join the fences and gates next to them: in a line either way, around a corner, or where lines meet. A door only goes in a wall: between two wood, stone or room wall blocks at its own height.
 - A character can step one level up or down. Water and items block the way, except flowers and bridges.
+- Characters swim in shallow water: water within two tiles of land, entered from ground at most one level high. The open sea stays closed, so the little islands need a bridge and nobody swims to the edge of the grid. Each step in water counts as three, so a walk goes round a pond unless swimming is much shorter. Mazes built from fences and gates can be skipped through water next to them.
 - Each block type has one base colour. Its top, left and right sides are lighter and darker shades of it.
 - On phones the game starts zoomed in, so tiles are large enough to tap, and the player pans around.
 
@@ -95,13 +101,13 @@ Each player makes a simple blocky character. Chat shows in speech bubbles over h
 
 Every player makes one plot on the island their home, and pets live there.
 
-- A plot is 6 by 6 tiles. A player without a home makes one on any flat, empty grass: no water, hills, sand, trees, flowers or building, and no part of another plot. Standing on such land shows the square in the plot's lighter green, as near the player's middle as the land allows, with "Make your home here". The one who makes it is the owner.
-- There are no free plots: a plot is there only while someone owns it. An island holds up to six plots. A new island has six flat, empty patches around the notice board, which make good first homes.
+- A plot is 6 by 6 tiles. A player without a home makes one on any flat, empty grass: 36 tiles with a grass top at one height, a hilltop too, with no water, slopes, sand, trees, flowers or building, and at least one tile of space to every other plot, corners included. Saves with homes that touch still load. The plot's edge and the square are drawn at the height of its ground. Standing on such land shows the square in the plot's lighter green, as near the player's middle as the land allows, with "Make your home here". The one who makes it is the owner.
+- There are no free plots: a plot is there only while someone owns it. An island holds as many plots as it has homes: four on a small island, six on a medium or large one and ten on a huge one. A small island made before small islands had four keeps its six. A new island has that many flat, empty patches: half of them around the green, the rest further out, some up on the hills. They make good first homes.
 - The owner can give the plot up from the menu, and the host can free any plot. Either way the square is no plot any more: what was built on it stays as shared land that anyone can change, its room is emptied, and rare items go back into the owner's bag.
 - The plot's ground is drawn in a lighter green with a thin dashed line around it, so everyone sees where it is. A plot has no fence.
 - Only the owner and friends they allow can build on a plot. The owner builds their house there from normal blocks and decorates with items.
 - Everyone can walk onto a plot and see it, like a garden in a village.
-- A pet is adopted at the notice board once its request is done. The owner picks a dog, a cat or a bunny, in one of the six character colours or white. It follows its owner around.
+- A pet is adopted at the notice board once its request is done. The owner picks a dog, a cat or a bunny, in one of the six character colours or white. It follows its owner around. The dog swims after its owner. A cat or a bunny waits on the shore and hops over when its owner comes out of the water further along.
 - Now and then a pet wishes for something: a flower, a rest on a sofa or bench, a walk on the beach, a wave or a dance. The wish shows in a thought bubble over the pet and as a message to the owner. When the owner does it, hearts rise and the pet waits two minutes before the next wish. Wishes are of the moment and are not saved.
 - When an owner is not on the island, their plot stays protected and their pet sleeps on it.
 - The host cannot build on someone's plot. The host can free it, or hand it to a player who has no home, the host included, for example when its owner lost their key or no longer plays.
@@ -150,6 +156,7 @@ Requests come in strands. Each strand starts small, and its next request shows, 
 | | Put up 5 lanterns on shared land | A golden lantern for everyone on the island |
 | The water | Build a bridge of 3 blocks ★ | The table item |
 | | Dig a pond of 8 water tiles | The brick block |
+| | Build a bridge to a little island and open its chest (large and huge islands only) | Rocks, bushes and reeds to build with |
 | A home and its room | Make a home on flat, empty grass | The carpet block |
 | | Put a door in a wall | The armchair |
 | | Put 2 armchairs in a room | A golden sofa for everyone on the island |
@@ -159,6 +166,7 @@ Requests come in strands. Each strand starts small, and its next request shows, 
 | | Visit a room with a friend (comes after the first home) | A golden bench for everyone on the island |
 
 - Everyone's building counts towards the requests. The server keeps the count.
+- A chest on a little island opens once, for the first player who taps it, and gives them a random rare item.
 - A request for two players only shows when at least two players are on the island. When nothing is open but requests are left, the board says that more show up as these are done, or that the next ones need more players.
 - A golden reward goes into the bag of every player on the island at that moment.
 - Everything else is available from the start: the first version's blocks, the tree, the white flower, the sofa and the bench.
@@ -248,6 +256,7 @@ Other protections:
 - The server's log holds no names, mottos or IP addresses. It records only events such as "island created" and "message rejected".
 - The game page loads nothing from other websites: no fonts, no scripts and no usage tracking. Its one font file comes from this server.
 - The page's content security policy enforces Trusted Types: no page code writes HTML from strings, so any such attempt is refused. The page also opens no window that could reach back to it (Cross-Origin-Opener-Policy).
+- When the public address is HTTPS, the server tells browsers to come back by HTTPS only, for a year (Strict-Transport-Security), for this address only.
 - A save file holds names, mottos, plots and key fingerprints, and no chat. It stays with the host.
 - The game does not record who placed or removed a block.
 - Island codes are long and random, so they cannot be guessed. The host can replace the island link, which makes the old one stop working.
@@ -295,6 +304,10 @@ Later:
 - [x] Rotating the view. Taps, keys and the build cursor follow the turned view. Sofas and fences join along the view, and characters keep facing left or right on screen.
 - [x] Placing and removing water. See World.
 - [x] Upgrading old save files when the format changes. See Multiplayer and saving.
+- [x] New islands with terraces, hilltops, woods, rocky shores, rivers with bridges, and one island or several. See World.
+- [x] Swimming in shallow water. See World.
+- [x] A huge size with ten homes, little islands with a chest, a picture of the new island before it is made, and an island map. See World, Goals and play, and Interface.
+- [x] Space between homes, homes on flat high ground, and sitting down and standing up in 150 ms. See Homes and pets, and Motion.
 
 Notes for real-time weather:
 
@@ -304,6 +317,36 @@ Notes for real-time weather:
 - The server, never a browser, asks Open-Meteo (OpenMeteo GmbH, Switzerland; servers in Europe and North America): once to find the city, then for the current weather every 15 minutes while someone plays. The host can look up a city at most every 10 seconds. This is the game's only outgoing connection from the homelab. The free API is for non-commercial use, and the menu credits Open-Meteo and GeoNames as their licence asks.
 - Rain and snow fall in steps, eight a second, under the names and bubbles. Fog, clouds and storms dim the terrain, not the characters. The weather's name shows next to the island's name for everyone, which is all that shows with reduced motion.
 - Weather is decoration only. It never blocks building or walking.
+
+## Ideas under evaluation
+
+These were proposals from 3 December 2026. Most of them were done the same day and are now part of the sections above: space between homes, sitting down and standing up, generator checks, the new terrain, homes on flat high ground, shore decorations, the new island preview, rivers, swimming, little islands, the huge size and the island map.
+
+Decisions made on the way:
+
+- Swimming is in shallow water only.
+- The very big map is the Huge size, 96 by 96 with ten homes. 128 by 128 was too large.
+- A new island does not need to be one large island: it can be several small or middle-sized islands.
+
+Postponed: walkable roofs, with the ladder and falling. Nothing changed for them yet.
+
+### Walkable roofs
+
+- Today: a character's place is a tile, and their height is the top of the tile's ground part. They always stand under an overhang, never on it.
+- Change: a tile can have more than one floor: the ground, and the top of each part above a gap that has two blocks of room above it or open sky. A character's place becomes a tile and a floor.
+- What it touches: path finding by tile and floor, with steps of one level between floors. The walk and sit messages and the player view carry the floor. The server checks walks by floor, refuses a block where someone stands, and drops someone to the floor below when the block under them goes. A tap on a roof walks onto the roof. Drawing puts a character on a roof after the roof, and one under it before.
+- What it gives: roof terraces, balconies, real upper floors in houses, and arches that are bridges people walk over and under.
+- Things on roofs: a tile holds one thing today, and things on upper floors would change the save format. A first version keeps things on the ground floor only. Player positions are not saved, so that version needs no save change.
+- Cost: the largest on this list.
+
+### Ladder
+
+- An item set against a wall that climbs any height on one tile. Without it, a roof four blocks up needs a staircase four tiles long.
+- Useful only once roofs are walkable.
+
+### Falling
+
+- When the block under someone is removed, they drop to the floor below in 200 ms. It is needed only once roofs are walkable.
 
 ## Look and colour
 
@@ -405,12 +448,14 @@ Motion is small and quick for things players do all the time, and saved up for t
 | Moment | Why it moves | How often | Motion |
 | --- | --- | --- | --- |
 | Walking, joining, leaving | Shows where a character went, so nobody teleports | Constant | A plain two-frame hop per tile at 120 ms per tile, with no easing. A joining character drops in from 8 px above over 300 ms. A leaving one fades out over 200 ms |
+| Sitting down and standing up | Shows the change of pose, so it does not snap | Often | The body lowers onto the seat over 150 ms with the quick ease-out curve, once the walk there is done, and rises the same way |
+| Swimming | Shows that the character is in the water | Sometimes | Only the head and shoulders show above the surface. Instead of hops, the swimmer bobs 1 px in the waves' 800 ms steps, and a ring spreads round them every 1.6 seconds. Stepping in throws up four drops for 350 ms. With reduced motion only a still ring shows |
 | Placing and removing a block | Confirms the tap was heard | Very often | A placed block drops 4 px and settles from 106% to 100% size in 120 ms. A removed block shrinks to 90% and fades in 100 ms. A path or carpet laid into the ground does the same with its flat face only, and without the drop. A bridge moves as its deck on posts |
 | Speech bubbles and typing | Makes new chat noticeable without a sound | Often | A bubble grows from 95% to 100% and fades in over 150 ms. Older bubbles slide up 200 ms. The typing bubble shows three dots that pulse in turn |
 | Chat log and name labels | Shows what is new without disturbing reading | Often | A new chat log line fades in and slides up 8 px in 150 ms. Older lines never move on their own. A name label fades in over 150 ms when its character appears, and glides to its new place in 150 ms when labels re-stack |
 | Buttons, drawer and messages | Feedback, and showing where a panel came from | Often to sometimes | A pressed button shrinks to 97% in 160 ms. The "More" drawer slides up from the bottom edge in 250 ms and leaves the same way. "Island saved" slides down from the top in 200 ms |
 | View changes | Avoids a sudden jump | Sometimes | The view glides back to the character in 250 ms. Zoom steps take 150 ms. A block that hides the character fades to see-through in 150 ms. Going through a door fades the new view in over 200 ms |
-| Water, trees and grass | Makes the island feel alive | Always, but slow | Water's wave ticks shift in a three-frame cycle, one frame every 800 ms. A tree's leaves lean 1 px to each side in a 3-second cycle. About one grass tile in eight has a small tuft that leans 1 px in a 4-second cycle. Each tree and tuft starts at a different point, so they never move in step |
+| Water, trees and grass | Makes the island feel alive | Always, but slow | Water's wave ticks shift in a three-frame cycle, one frame every 800 ms. A tree's leaves lean 1 px to each side in a cycle of four 800 ms steps. About one grass tile in eight has a small tuft that leans 1 px the same way. Each tree and tuft starts at a different point, so they never move in step |
 | Small signs of life | Cute, and shows who is present or idle | Always visible, but tiny | Characters blink every few seconds. The pet wags, hops once when its owner returns and sleeps with a floating "z". Wave is two arm swings in 600 ms, and dance is a side-to-side hop until the player walks |
 | Rare happy moments | Delight | Rare | A finished request sends a burst of small block-coloured squares from the notice board for 900 ms, and the reward pops out of it. Claiming a plot draws the dashed line around it in 600 ms. When a plot is given up or freed, the line runs back in 300 ms. A golden gift shows a gold sparkle that rises 8 px above my name and fades, 600 ms in all. On joining, the island's tiles rise in a ripple from the middle within 500 ms. Adopting the pet shows three small hearts |
 
@@ -420,7 +465,7 @@ Motion rules:
 - Only position, size and see-through level are animated. Colours do not animate.
 - Bounce is allowed only in the rare happy moments.
 - Moving things are drawn on their own layer above the ready-made terrain picture, so an animation never forces the whole island to be redrawn.
-- Water, trees and grass move in slow steps of a few frames, not smoothly. This keeps their cost low on phones.
+- Water, trees and grass move in slow steps of a few frames, not smoothly, and all on the same 800 ms tick, so the terrain picture is drawn again once a step and not once for each of them. This keeps their cost low on phones: idle frames on a huge island stay at 60 a second.
 - Only things on screen animate, and everything pauses while the game's tab is hidden.
 - With the reduced-motion setting on, water, trees and grass stand still. Hops, drops, the ripple and the burst are replaced by short fades, and a finished request shows a still star instead.
 
@@ -437,10 +482,10 @@ Screens:
 
 | Screen | What it holds | Main button |
 | --- | --- | --- |
-| Start | Create an island (name, size with suggested players), load a save file, continue from the autosave | Create island |
+| Start | Create an island (name, size with suggested players and homes, a picture of the new island from above with "Another island" to roll a new one), load a save file, continue from the autosave | Create island |
 | Character | Name, skin tone, colour, hat and motto. Shown on the first visit and from the menu | Done |
 | Island | The game itself. In a room, the title reads "Mika's room" | None |
-| Menu | Player list with mute, and kick and ban for the host. The room's door, "Send out" and "Give up your plot" (plot owner). Copy the island link, replace the island link (host), save the island (host), delete the autosave (host), leave. The privacy notice | None |
+| Menu | Player list with mute, and kick and ban for the host. The room's door, "Send out" and "Give up your plot" (plot owner). Copy the island link, replace the island link (host), save the island (host), delete the autosave (host), leave. The island map: the land from above with homes, players and the notice board, and me marked with a white ring. A tap on the map, or the button for the notice board or a home, walks there. The privacy notice | None |
 
 Opening an island link skips the start screen. Text is in English in the first version. The character and start screens open with one line that says what Sofa Lobby is, and link the privacy notice.
 
@@ -486,9 +531,12 @@ Screen states:
 | Island saved | "Island saved" |
 | Link copied | "Link copied" |
 | Building on someone's plot | "This is Mika's plot. Ask them for building rights." with the owner's name |
-| All plots taken | "All six plots are taken. The host can free one." |
-| Home on unfit land | "A home needs flat, empty grass, 6 by 6 tiles: no water, hills, trees or building." |
+| All homes taken | "All the homes on this island are taken. The host can free one." |
+| Home on unfit land | "A home needs flat, empty grass, 6 by 6 tiles, all at one height: no water, slopes, trees or building." |
 | Home over someone's plot | "That land is part of someone's plot." |
+| Home next to another | "Homes keep one tile of space between them. Move a step away from the other home." |
+| Chest already open | "Someone opened this chest already." |
+| No way to a place on the map | "There's no way there from here." |
 | Way blocked | The tile shows a crossed outline and the character stays put |
 | No open requests | "All requests are done.", or "More requests show up as you finish these." while a strand goes on |
 | Name already on the island | "That name's already taken here. Try another." |
@@ -533,6 +581,7 @@ Running it in the homelab:
 - Pangolin needs one HTTPS resource that points at the container. WebSockets pass through without extra setup.
 - The Pangolin resource must not require a Pangolin login, otherwise friends cannot open the island link. A passcode or share link is possible as an extra gate. To confirm in the installed Pangolin version.
 - The server counts rate limits per connection, so it does not depend on proxy headers.
+- The server sends text files compressed, in brotli or gzip: the game's script goes as a third of its size. Browsers keep the script and style, whose names change with each build, for a year, and check the other files again on each visit by their tag, which costs a short "not changed" answer. Game messages over 1 KB go compressed too: a huge island's 130 KB of tiles reaches a joining player as about 3 KB.
 - Restarting the container ends all running islands. Hosts continue from their save file or autosave.
 - The game runs at https://sofa.fuet.ch, on the same Pangolin as fuet.ch and arc.fuet.ch, on a server in Switzerland. `PUBLIC_URL` is set to that address, because link previews need absolute links.
 - A Pangolin passcode or share link stops chat apps from loading the page, so shared links then show no preview.

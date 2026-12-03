@@ -17,7 +17,7 @@
   <meta property="og:image" content="https://sofa-lobby.invalid/preview.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="A small island by the sea with a wooden house with windows and a porch roof, trees and a fenced flower garden. Two players chat on a red sofa while a third waits under the porch.">
+  <meta property="og:image:alt" content="A small island by the sea with grassy terraces, a wooden house with windows and a porch roof, trees, a fenced flower garden and the notice board. Two players chat on a red sofa while a third waits under the porch.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/pixelify-sans-700-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -61,6 +61,10 @@
           <legend>Size</legend>
           <div class="choices sizes" id="sizes"></div>
         </fieldset>
+        <div class="preview">
+          <canvas id="preview-map" class="map" role="img" aria-label="The new island from above"></canvas>
+          <button type="button" id="reroll">Another island</button>
+        </div>
         <button class="main" type="submit">Create island</button>
       </form>
       <div class="stack">
@@ -119,6 +123,12 @@
     <div class="dialog-head"><h2 id="menu-title">Menu</h2><button type="button" class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>
     <h3>Players</h3>
     <ul id="player-list" class="rows"></ul>
+    <section aria-labelledby="map-title">
+      <h3 id="map-title">Map</h3>
+      <canvas id="map" class="map" role="img" aria-label="Map of the island, with you and the other players on it"></canvas>
+      <p class="note" id="map-note">Tap the map to walk there, or pick a place.</p>
+      <div class="row" id="walk-to"></div>
+    </section>
     <fieldset id="room-door" hidden>
       <legend>Your room's door</legend>
       <div class="choices sizes" id="door-modes"></div>

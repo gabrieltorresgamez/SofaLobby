@@ -25,7 +25,7 @@
 // Version 5 adds air: a gap in a column, under an overhang.
 // It holds names, mottos, plots and key fingerprints. It never holds chat.
 
-import { AIR, BAG_MAX, block, item, LIMITS, PET_COLOURS, PETS, REQUESTS, SIZES, type Size } from './content.ts';
+import { AIR, BAG_MAX, block, item, LIMITS, MAX_HOMES, PET_COLOURS, PETS, REQUESTS, SIZES, type Size } from './content.ts';
 import { EXIT, newRoom, type DoorMode, type Island, type Plot, type Tile } from './island.ts';
 
 export const SAVE_VERSION = 5;
@@ -140,7 +140,8 @@ export function fromSave(data: unknown): Island | string {
   if (tiles.filter((t) => t.i === 'board').length !== 1) return bad('notice board');
   if (tiles.some((t) => t.i === 'exit')) return bad('way out on the island');
 
-  if (!Array.isArray(s.plots) || s.plots.length !== LIMITS.plots) return bad('plots');
+  // an island keeps the homes it was made with: small islands made before they had four have six
+  if (!Array.isArray(s.plots) || s.plots.length < SIZES[s.size as Size].homes || s.plots.length > MAX_HOMES) return bad('plots');
   const plots: Plot[] = [];
   for (const p of s.plots) {
     if (!p || typeof p !== 'object') return bad('plot');

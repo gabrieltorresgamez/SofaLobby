@@ -1,9 +1,9 @@
 import { AIR, ASKS, COLOURS, HATS, item, label as thingLabel, LIMITS, PET_COLOURS, PETS, placeables, REQUESTS, requestOpen, SIZES, SKIN_TONES, WISHES, type Size } from '../shared/content.ts';
 import {
-  at, canBuildAt, findPath, generate, gridOf, height, isWater, laid, placeDeny, plotAt, removeDeny, run, siteNear, type DoorMode, type Island, type Pet, type Plot, type Tile,
+  at, boardAt, canBuildAt, findPath, generate, gridOf, height, isWater, laid, placeDeny, plotAt, removeDeny, run, siteNear, type DoorMode, type Island, type Pet, type Plot, type Tile,
 } from '../shared/island.ts';
 import { CODE_RE, MAX_LOAD, type Char, type ClientMsg, type PlayerView, type ServerMsg, type Villager } from '../shared/protocol.ts';
-import { advance, besideTile, drawIcon, newRP, Renderer, snapRP, walkTo, type Anim, type Hit, type RP, type XY } from './render.ts';
+import { advance, besideTile, drawIcon, drawMap, mapTile, newRP, Renderer, snapRP, walkTo, type Anim, type Hit, type RP, type XY } from './render.ts';
 import { play, setSound, sound, unlock } from './sound.ts';
 
 // ---------- small helpers ----------
@@ -290,9 +290,25 @@ function renderStart() {
   if (!$('sizes').childElementCount) {
     $('sizes').replaceChildren(...(Object.keys(SIZES) as Size[]).map((k) => el('label', {},
       el('input', { type: 'radio', name: 'size', value: k, checked: k === 'medium' }),
-      el('span', {}, `${SIZES[k].label}${k === 'medium' ? ' (default)' : ''}`, el('small', {}, `${SIZES[k].grid}×${SIZES[k].grid} · suggested for ${SIZES[k].players} players`)))));
+      el('span', {}, `${SIZES[k].label}${k === 'medium' ? ' (default)' : ''}`, el('small', {}, `${SIZES[k].grid}×${SIZES[k].grid} · ${SIZES[k].homes} homes · suggested for ${SIZES[k].players} players`)))));
   }
+  drawPreview();
 }
+
+// the island the host will get: the same seed makes the same island on the server
+const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
+let seed = newSeed();
+const chosenSize = () => ($('create-form').querySelector('input[name="size"]:checked') as HTMLInputElement).value as Size;
+function drawPreview() {
+  const size = chosenSize(), { label, grid, homes } = SIZES[size];
+  drawMap($<HTMLCanvasElement>('preview-map'), generate(seed, size, '', ''));
+  $('preview-map').setAttribute('aria-label', `The new island from above: ${label.toLowerCase()}, ${grid} by ${grid} tiles, with room for ${homes} homes.`);
+}
+$('sizes').addEventListener('change', drawPreview);
+$('reroll').onclick = () => {
+  seed = newSeed();
+  drawPreview();
+};
 
 $('edit-char').onclick = () => openChar(() => show('start'));
 $('create-form').addEventListener('submit', (e) => {
@@ -300,8 +316,7 @@ $('create-form').addEventListener('submit', (e) => {
   const name = $<HTMLInputElement>('island-name').value.trim().slice(0, LIMITS.islandName);
   $('island-error').hidden = !!name;
   if (!name) return $('island-name').focus();
-  const size = ($('create-form').querySelector('input[name="size"]:checked') as HTMLInputElement).value as Size;
-  connect({ type: 'create', key: playerKey(), char: char()!, name, size }, name);
+  connect({ type: 'create', key: playerKey(), char: char()!, name, size: chosenSize(), seed }, name);
 });
 $('load-btn').onclick = () => $('load-file').click();
 $<HTMLInputElement>('load-file').onchange = async (e) => {
@@ -446,8 +461,13 @@ function onMessage(m: ServerMsg) {
       if (!$('board').hidden) renderBoard();
       break;
     case 'gift':
-      toast(`${m.from} thanks you with a ${thingLabel(m.item).toLowerCase()}! Find it under Build.`);
-      logLine(`${m.from} gave you a ${thingLabel(m.item).toLowerCase()}.`);
+      if (m.from === 'chest') {
+        toast(`The chest holds a ${thingLabel(m.item).toLowerCase()}! Find it under Build.`);
+        logLine(`You found a ${thingLabel(m.item).toLowerCase()} in a chest.`);
+      } else {
+        toast(`${m.from} thanks you with a ${thingLabel(m.item).toLowerCase()}! Find it under Build.`);
+        logLine(`${m.from} gave you a ${thingLabel(m.item).toLowerCase()}.`);
+      }
       play('join');
       S.gift = { t0: now };
       R.motions.push(reducedMotion.matches ? 'gift-still' : 'gift-rise');
@@ -493,6 +513,7 @@ function onMessage(m: ServerMsg) {
       const changed = rp.v.room !== m.room;
       if (!changed && m.room === myRoom()) walkTo(rp, grid(), m.x, m.y, m.sit, now, m.jump);
       Object.assign(rp.v, { x: m.x, y: m.y, sit: m.sit, room: m.room });
+      if ($<HTMLDialogElement>('menu').open) renderMap();
       // someone out of sight, or going through a door, is put straight on their tile
       if (changed || m.room !== myRoom()) snapRP(rp, gridOf(is, m.room));
       if (m.id === S.me && changed) wentThrough(now);
@@ -654,10 +675,11 @@ function tileAnim(old: Tile, now_: Tile, x: number, y: number, t0: number): Anim
 function syncPets(now: number, arrived?: RP) {
   const is = S.island!;
   for (const rp of S.players.values()) {
-    const has = is.plots.some((p) => p.pet && p.owner?.fp === rp.v.fp);
-    if (has && !rp.pet) {
+    const pet = is.plots.find((p) => p.pet && p.owner?.fp === rp.v.fp)?.pet;
+    const has = !!pet;
+    if (pet && !rp.pet) {
       const [tx, ty] = besideTile(gridOf(is, rp.v.room), rp.v.x, rp.v.y);
-      rp.pet = { x: tx, y: ty, tx, ty, hopT0: rp === arrived ? now : -1e9 };
+      rp.pet = { x: tx, y: ty, tx, ty, hopT0: rp === arrived ? now : -1e9, swims: pet.kind === 'dog' }; // cats and bunnies wait on the shore
       if (rp === arrived) R.motions.push(reducedMotion.matches ? 'pet-still' : 'pet-hop');
     }
     if (!has) rp.pet = null;
@@ -665,9 +687,11 @@ function syncPets(now: number, arrived?: RP) {
 }
 
 const DENY: Record<string, string> = {
-  'plots-full': 'All six plots are taken. The host can free one.',
+  'plots-full': 'All the homes on this island are taken. The host can free one.',
   taken: "That land is part of someone's plot.",
-  site: 'A home needs flat, empty grass, 6 by 6 tiles: no water, hills, trees or building.',
+  near: 'Homes keep one tile of space between them. Move a step away from the other home.',
+  site: 'A home needs flat, empty grass, 6 by 6 tiles, all at one height: no water, slopes, trees or building.',
+  'chest-empty': 'Someone opened this chest already.',
   hasplot: 'You already have a home.',
   nobuild: 'The host switched building off for you.',
   name: "That name's already taken here. Try another.",
@@ -957,9 +981,39 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('[data-close]')) b.
 for (const d of document.querySelectorAll('dialog')) d.addEventListener('close', () => canvas.focus());
 
 $('menu-btn').onclick = () => {
+  openDialog('menu'); // open first: the map takes its size from the dialog
   renderPlayers();
-  openDialog('menu');
 };
+
+/** The map in the menu: the island turned as the view is, everyone out on it, and places to walk to. */
+function renderMap() {
+  const is = S.island!;
+  const inRoom = myRoom() >= 0;
+  const marks = [...S.players.values()].filter((rp) => rp.v.room < 0).map((rp) => ({
+    x: rp.v.x, y: rp.v.y, me: rp.v.id === S.me, colour: COLOURS.find((k) => k.name === rp.v.colour)?.hex ?? '#ffffff', // white: a villager
+  }));
+  drawMap($<HTMLCanvasElement>('map'), is, marks, turns());
+  $('map-note').textContent = inRoom ? 'Leave the room to walk around the island.' : 'Tap the map to walk there, or pick a place.';
+  const fp = me()?.v.fp;
+  const places: [string, XY][] = [['The notice board', boardAt(is)], ...is.plots.flatMap((p): [string, XY][] =>
+    p.owner ? [[p.owner.fp === fp ? 'Your home' : `${p.owner.name}'s home`, [p.x + 2, p.y + 2]]] : [])];
+  $('walk-to').replaceChildren(...places.map(([text, xy]) => el('button', { type: 'button', textContent: text, disabled: inRoom, onclick: () => walkNear(xy) })));
+}
+$('map').addEventListener('click', (e) => {
+  if (S.island && myRoom() < 0) walkNear(mapTile($<HTMLCanvasElement>('map'), S.island.w, turns(), e.clientX, e.clientY));
+});
+
+/** Walks to the tile nearest (x, y) that there is a way to, and closes the menu to watch. */
+function walkNear([x, y]: XY) {
+  const m = me();
+  if (!m) return;
+  for (let r = 0; r <= 6; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r || !findPath(grid(), [m.v.x, m.v.y], [x + dx, y + dy], { blocked: taken(m) })) continue;
+    $<HTMLDialogElement>('menu').close();
+    return send({ type: 'walk', x: x + dx, y: y + dy });
+  }
+  toast("There's no way there from here.");
+}
 $('copy-link').onclick = async () => {
   const link = `${location.origin}${location.pathname}#${S.code}`;
   try {
@@ -1032,6 +1086,7 @@ function renderPlayers() {
     return li;
   });
   $('player-list').replaceChildren(...rows);
+  renderMap();
   renderDoor();
   if (S.host) {
     const homeless = [...S.players.values()].filter((rp) => !is.plots.some((p) => p.owner?.fp === rp.v.fp));
@@ -1132,7 +1187,7 @@ function renderBoard() {
   if (!is) return;
   const isDone = (r: (typeof REQUESTS)[number]) => (is.progress[r.id] ?? 0) >= r.goal;
   // open requests first, then the done ones; a request that comes after another shows once that one is done
-  const visible = REQUESTS.filter((r) => (!r.minPlayers || S.players.size >= r.minPlayers) && requestOpen(r, is.progress))
+  const visible = REQUESTS.filter((r) => (!r.minPlayers || S.players.size >= r.minPlayers) && requestOpen(r, is.progress, is.size))
     .sort((a, b) => +isDone(a) - +isDone(b));
   const open = visible.filter((r) => !isDone(r));
   const v = S.villager?.info;
@@ -1148,7 +1203,7 @@ function renderBoard() {
     bar.setAttribute('aria-label', `${r.text}: ${n} of ${r.goal}`);
     return el('li', {}, el('span', { className: done ? 'name done' : 'name' }, r.text), el('span', {}, `${n} of ${r.goal}`), bar, el('span', { className: 'reward' }, `Reward: ${r.reward}`));
   }));
-  const left = REQUESTS.filter((r) => !isDone(r));
+  const left = REQUESTS.filter((r) => !isDone(r) && (!r.sizes || r.sizes.includes(is.size))); // the chest needs little islands
   $('requests-done').hidden = open.length > 0 && left.length === open.length;
   $('requests-done').textContent = !left.length ? 'All requests are done.'
     : open.length ? 'More requests show up as you finish these.' : 'The next requests need more players on the island.';
@@ -1348,7 +1403,7 @@ function act([x, y]: XY, tool: Tool, z?: number) {
   if (t.i === 'board') return openBoard();
   if (t.i && item(t.i)?.seat) return send({ type: 'sit', x, y });
   if (t.i === 'door' || t.i === 'exit') return toDoor(m, [x, y]);
-  if (t.i && item(t.i)?.shape === 'switch') return walkUp(m, [x, y]);
+  if (usable(t.i)) return walkUp(m, [x, y]);
   if (!findPath(g, [m.v.x, m.v.y], [x, y], { blocked: taken(m) })) {
     crossed(x, y);
     R.motions.push('way-blocked');
@@ -1386,10 +1441,13 @@ function walkUp(m: RP, door: XY) {
   send({ type: 'walk', x, y });
 }
 
-/** Flips a switch, or goes through a door: into its plot's room, or out of the room. */
+/** A switch to flip or a chest to open: used from the tile beside it. */
+const usable = (name?: string) => ['switch', 'chest'].includes(item(name ?? '')?.shape ?? '');
+
+/** Flips a switch, opens a chest, or goes through a door: into its plot's room, or out of the room. */
 function use(door: XY) {
   S.through = null;
-  if (item(at(grid(), ...door)?.i ?? '')?.shape === 'switch') return send({ type: 'use', x: door[0], y: door[1] });
+  if (usable(at(grid(), ...door)?.i)) return send({ type: 'use', x: door[0], y: door[1] });
   send(myRoom() >= 0 ? { type: 'exit' } : { type: 'enter', x: door[0], y: door[1] });
 }
 
@@ -1487,9 +1545,9 @@ function useNearby(m: RP) {
     if (t?.i === 'board') return openBoard();
     if (t?.i && item(t.i)?.seat && (dx || dy)) return send({ type: 'sit', x, y });
     if ((t?.i === 'door' || t?.i === 'exit') && (dx || dy)) return toDoor(m, [x, y]);
-    if (t?.i && item(t.i)?.shape === 'switch' && (dx || dy)) return use([x, y]);
+    if (usable(t?.i) && (dx || dy)) return use([x, y]);
   }
-  toast('Stand next to a sofa, bench, door, switch or the notice board, then press F.');
+  toast('Stand next to a sofa, bench, door, switch, chest or the notice board, then press F.');
 }
 
 // ---------- the frame loop ----------
@@ -1661,8 +1719,10 @@ const hook = {
     return { x: r.left + sx, y: r.top + sy };
   },
   /** The tile a tap at this page point lands on, on the island or in the room. */
+  /** The tile a tap at a page point lands on, or null where it would land on another character, as tap() sees it. */
   pickAt(px: number, py: number) {
     const r = canvas.getBoundingClientRect();
+    if (R.pickPlayer([...here().filter((p) => p.v.id !== S.me), ...villagerHere()].map(inView), px - r.left, py - r.top)) return null;
     const h = R.pick(viewGrid(), px - r.left, py - r.top);
     return h && toWorld(grid().w, [h.x, h.y]);
   },
@@ -1688,5 +1748,10 @@ const hook = {
   room: myRoom,
   grid,
   send,
+  /** The island the next Create makes, as if rerolled to it. */
+  setSeed(n: number) {
+    seed = n;
+    drawPreview();
+  },
 };
 (window as unknown as { __sofa: typeof hook }).__sofa = hook;

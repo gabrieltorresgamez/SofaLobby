@@ -136,10 +136,10 @@ test.describe('every screen state shows its message', () => {
     await page.getByRole('button', { name: 'Save the island' }).click();
     await expect(page.locator('#toast')).toHaveText('Island saved');
     await page.keyboard.press('Escape');
-    // all six plots are taken: no home for a seventh player
+    // all the plots are taken: no home for one more player
     const plot = (await island(page)).plots[1];
     await page.evaluate(() => (window as any).__sofa.send({ type: 'claim', x: 0, y: 0 }));
-    await expect(page.locator('#toast')).toHaveText('All six plots are taken. The host can free one.');
+    await expect(page.locator('#toast')).toHaveText('All the homes on this island are taken. The host can free one.');
     await walkNear(page, plot.x + 2, plot.y + 2);
     // building on someone's plot
     await page.getByRole('button', { name: 'Build', exact: true }).click();

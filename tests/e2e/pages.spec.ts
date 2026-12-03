@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import WebSocket from 'ws';
 import { BASE } from './helpers.ts';
 
 test('link previews, search tags and the privacy notice, all from this server', async ({ page, request }) => {
@@ -30,4 +31,25 @@ test('link previews, search tags and the privacy notice, all from this server', 
 
   expect(elsewhere.filter((u) => !u.startsWith('data:'))).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('sends text compressed, lets browsers keep files and check them again, and packs large game messages', async ({ request }) => {
+  const page = await request.get(`${BASE}/`, { headers: { 'accept-encoding': 'gzip, br' } });
+  expect(page.headers()['content-encoding']).toBe('br');
+  expect(page.headers()['vary']).toBe('Accept-Encoding');
+  expect(page.headers()['strict-transport-security']).toBeUndefined(); // only when the public address is https
+  const tag = page.headers()['etag'];
+  expect(tag).toMatch(/^W\/"/);
+  expect((await request.get(`${BASE}/`, { headers: { 'if-none-match': tag } })).status()).toBe(304);
+  expect((await request.get(`${BASE}/`, { headers: { 'accept-encoding': 'br;q=0, gzip' } })).headers()['content-encoding']).toBe('gzip');
+  const script = (await page.text()).match(/\/assets\/[\w-]+\.js/)![0];
+  const js = await request.get(`${BASE}${script}`, { headers: { 'accept-encoding': 'gzip' } });
+  expect(js.headers()['content-encoding']).toBe('gzip');
+  expect(js.headers()['cache-control']).toBe('public, max-age=31536000, immutable');
+  // a picture is already packed: it goes as it is
+  expect((await request.get(`${BASE}/preview.png`, { headers: { 'accept-encoding': 'gzip, br' } })).headers()['content-encoding']).toBeUndefined();
+  const ws = new WebSocket(`${BASE.replace('http', 'ws')}/ws`);
+  await new Promise((ok, fail) => { ws.once('open', ok); ws.once('error', fail); });
+  expect(ws.extensions).toContain('permessage-deflate');
+  ws.close();
 });

@@ -204,6 +204,14 @@ legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 #create-form .main, #char-form .main { width: 100%; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* the island from above: on the create form, and in the menu */
+.map { display: block; width: 100%; aspect-ratio: 2 / 1; }
+#map { cursor: pointer; touch-action: manipulation; }
+/* a small picture beside its button, so Create island stays in view on a laptop or a phone */
+.preview { display: flex; align-items: center; gap: 12px; margin: 14px 0; }
+.preview .map { flex: 1 1 0; min-width: 0; max-width: 240px; }
+.preview button { flex: none; }
+#map-note { margin: 4px 0 8px; color: var(--muted); font-size: 15px; }
 
 /* ---------- island HUD ---------- */
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }

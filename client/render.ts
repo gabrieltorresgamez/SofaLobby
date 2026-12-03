@@ -4,7 +4,7 @@
 // with the columns in front of them drawn again so blocks still hide what stands behind them.
 
 import { AIR, block, COLOURS, item, LIMITS, PET_COLOURS, SKIN_TONES, WATER as WATER_THING, WISHES } from '../shared/content.ts';
-import { at, findPath, height, isWater, laid, plotAt, run, walkable, wallLine, type Island, type Pet, type Plot, type Tile } from '../shared/island.ts';
+import { at, findPath, height, isWater, laid, plotAt, run, shallow, walkable, wallLine, type Island, type Pet, type Plot, type Tile } from '../shared/island.ts';
 import { INK, night as nightTint, NIGHT_SIDES, PANEL, shade } from '../shared/palette.ts';
 import type { PlayerView } from '../shared/protocol.ts';
 
@@ -15,6 +15,9 @@ const LEAVES = '#5cbf68';
 const Z_WATER = -0.3; // the foot of the land
 const Z_SURFACE = 0.7; // the water's surface, just under the grass, so a pond looks filled and not like a pit
 const SEAT_Z = 0.3;
+// the slow motions of the terrain (waves, trees, grass) all step on this one tick, so the ready-made terrain picture
+// is drawn again once a step, not once for each of them
+const TICK = 800;
 
 /** A bridge over water: a plank deck on posts, a little above the land, lower where it meets the shore, so it arches. */
 const isBridge = (t: Tile | undefined) => t?.b[0] === 'bridge';
@@ -62,8 +65,10 @@ export interface RP {
   leaveT0: number | null;
   label: Tween;
   lift: Tween; // bubble stacks move up to stay clear of other players' bubbles
-  pet: { x: number; y: number; tx: number; ty: number; hopT0: number } | null;
+  pet: { x: number; y: number; tx: number; ty: number; hopT0: number; swims: boolean } | null;
   hidden: Tween;
+  seat: Tween; // 0 standing, 1 sitting: a short settle down onto a seat and back up
+  splashT0: number; // when the character last stepped into the water
 }
 
 // flat: only a top face moves (a path laid into the ground, or ground painted over `was`)
@@ -105,13 +110,30 @@ const zAt = (is: Island, x: number, y: number) => {
   if (isBridge(t)) return bridgeTop(is, x, y);
   return isWater(t) ? Z_SURFACE : height(t) + (t.i && item(t.i)?.seat ? SEAT_Z : 0);
 };
+const SINK = 0.55; // a swimmer's feet are this far under the surface: head and shoulders show
+const swimming = (is: Island, x: number, y: number) => { const t = at(is, x, y); return !!t && isWater(t) && !isBridge(t); };
+/** Where a character's feet are on a tile: on the ground, on a seat, or under the water's surface. */
+const feetZ = (is: Island, x: number, y: number) => (swimming(is, x, y) ? Z_SURFACE - SINK : zAt(is, x, y));
+const SIT_DROP = 0.4; // how much lower the head is when sitting
+/** A plot's ground level, which a home can have up on a hill: the lowest along its edge, where walls are least likely. */
+function plotZ(is: Island, p: { x: number; y: number }) {
+  let z = Infinity;
+  for (let k = 0; k < LIMITS.plotSize; k++) {
+    for (const [x, y] of [[p.x + k, p.y], [p.x + k, p.y + LIMITS.plotSize - 1], [p.x, p.y + k], [p.x + LIMITS.plotSize - 1, p.y + k]]) {
+      const t = at(is, x, y);
+      if (t && !isWater(t)) z = Math.min(z, height(t));
+    }
+  }
+  return z === Infinity ? 1 : z;
+}
 
 export function newRP(v: PlayerView, is: Island, now: number, joining: boolean): RP {
-  const z = zAt(is, v.x, v.y);
+  const z = feetZ(is, v.x, v.y);
+  const s = v.sit ? 1 : 0;
   return {
     v, fx: v.x, fy: v.y, fz: z, hop: 0, path: [], from: [v.x, v.y, z], stepT0: now, facing: -1, bubbles: [], typing: false,
     act: null, joinT0: joining ? now : -1e9, leaveT0: null, label: { from: 0, to: 0, t0: 0, dur: 1 }, lift: { from: 0, to: 0, t0: 0, dur: 1 },
-    pet: null, hidden: { from: 0, to: 0, t0: 0, dur: 1 },
+    pet: null, hidden: { from: 0, to: 0, t0: 0, dur: 1 }, seat: { from: s, to: s, t0: 0, dur: 1 }, splashT0: -1e9,
   };
 }
 
@@ -131,9 +153,11 @@ export function advance(rp: RP, is: Island, now: number, reduced: boolean) {
     const step = rp.path.shift()!;
     const [x, y] = step;
     const prev = rp.from;
-    rp.from = [x, y, zAt(is, x, y)];
+    rp.from = [x, y, feetZ(is, x, y)];
+    if (swimming(is, x, y) && !swimming(is, prev[0], prev[1])) rp.splashT0 = rp.stepT0;
     rp.stepT0 += STEP_MS;
-    if (rp.pet) Object.assign(rp.pet, { tx: prev[0], ty: prev[1] });
+    // a pet follows a tile behind; one that does not swim waits on the shore for its owner
+    if (rp.pet && (rp.pet.swims || !swimming(is, prev[0], prev[1]))) Object.assign(rp.pet, { tx: prev[0], ty: prev[1] });
     if (rp.pet && (step as { jump?: boolean }).jump) {
       const [bx, by] = besideTile(is, x, y);
       Object.assign(rp.pet, { x: bx, y: by, tx: bx, ty: by }); // the pet goes along
@@ -146,7 +170,7 @@ export function advance(rp: RP, is: Island, now: number, reduced: boolean) {
   } else {
     const [nx, ny] = rp.path[0];
     const k = reduced || (rp.path[0] as { jump?: boolean }).jump ? 0 : (now - rp.stepT0) / STEP_MS;
-    const nz = zAt(is, nx, ny);
+    const nz = feetZ(is, nx, ny);
     rp.fx = rp.from[0] + (nx - rp.from[0]) * k;
     rp.fy = rp.from[1] + (ny - rp.from[1]) * k;
     rp.fz = rp.from[2] + (nz - rp.from[2]) * k;
@@ -155,6 +179,11 @@ export function advance(rp: RP, is: Island, now: number, reduced: boolean) {
   }
   if (rp.pet) {
     const p = rp.pet;
+    if (!p.swims && Math.abs(p.tx - p.x) + Math.abs(p.ty - p.y) > 2) {
+      // its owner came out of the water further along: it hops over to them rather than wade across
+      Object.assign(p, { x: p.tx, y: p.ty, hopT0: now });
+      return;
+    }
     const step = Math.min(1, 16 / STEP_MS);
     p.x += Math.sign(p.tx - p.x) * Math.min(Math.abs(p.tx - p.x), step);
     p.y += Math.sign(p.ty - p.y) * Math.min(Math.abs(p.ty - p.y), step);
@@ -165,7 +194,7 @@ export function advance(rp: RP, is: Island, now: number, reduced: boolean) {
 export function snapRP(rp: RP, g: Island) {
   const { x, y } = rp.v;
   rp.path = [];
-  rp.from = [x, y, zAt(g, x, y)];
+  rp.from = [x, y, feetZ(g, x, y)];
   [rp.fx, rp.fy, rp.fz] = rp.from;
   rp.hop = 0;
   if (rp.pet) {
@@ -301,7 +330,7 @@ export class Renderer {
       this.dirty = true; // colours switch at once: they never animate
     }
     const anyRipple = sc.now - sc.joinT0 < 500;
-    const key = sc.reduced || this.tw < 24 ? '' : `${Math.floor(sc.now / 800)}.${Math.floor(sc.now / 750)}.${Math.floor(sc.now / 1000)}`;
+    const key = sc.reduced || this.tw < 24 ? '' : String(Math.floor(sc.now / TICK));
     const dxs = (this.cam.x - this.cam.y - (this.cacheCam.x - this.cacheCam.y)) * this.tw / 2;
     const dys = (this.cam.x + this.cam.y - (this.cacheCam.x + this.cacheCam.y)) * this.tw / 4;
     if (this.dirty || key !== this.stepKey || anyRipple || this.cacheCam.tw !== this.tw
@@ -376,7 +405,7 @@ export class Renderer {
     }
     for (let i = 0; i < is.plots.length; i++) {
       if (!is.plots[i].owner || (sc.claim?.plot === i && sc.now - sc.claim.t0 < 600)) continue;
-      this.plotEdge(c, is.plots[i], 1);
+      this.plotEdge(c, is, is.plots[i], 1);
     }
   }
 
@@ -568,7 +597,7 @@ export class Renderer {
     const still = sc.reduced;
     switch (kind) {
       case 'waves': {
-        const f = still ? 0 : (Math.floor(sc.now / 800) + h) % 3;
+        const f = still ? 0 : (Math.floor(sc.now / TICK) + h) % 3;
         const off = (f - 1) * 0.12;
         line([-0.25 + off, -0.1], [-0.05 + off, -0.1], '#ffffff', 1.5);
         line([0.05 - off, 0.18], [0.25 - off, 0.18], '#ffffff', 1.5);
@@ -592,7 +621,7 @@ export class Renderer {
         break;
       case 'tufts': {
         if (h % 8) break;
-        const f = still ? 0 : (Math.floor(sc.now / 1000) + h) % 4;
+        const f = still ? 0 : (Math.floor(sc.now / TICK) + h) % 4;
         const lean = [0, 1, 0, -1][f] / this.tw;
         const [sx, sy] = this.P(x + 0.1, y + 0.1, z);
         c.strokeStyle = shade('#8fcf5a', 0.6);
@@ -618,7 +647,7 @@ export class Renderer {
     const same = (dx: number, dy: number) => at(is, x + dx, y + dy)?.i === name;
     switch (def.shape) {
       case 'tree': {
-        const f = sc.reduced || this.tw < 24 ? 0 : (Math.floor(sc.now / 750) + hash(x, y)) % 4;
+        const f = sc.reduced || this.tw < 24 ? 0 : (Math.floor(sc.now / TICK) + hash(x, y)) % 4;
         const lean = [0, 1, 0, -1][f];
         b(0, 0, 0, 0.18, 0.18, 0.7, '#d49a5c');
         c.save();
@@ -778,6 +807,30 @@ export class Renderer {
         c.stroke();
         break;
       }
+      case 'rock':
+        // a low stone with a smaller one beside it
+        b(-0.06, -0.04, 0, 0.5, 0.42, 0.3, def.colour);
+        b(0.2, 0.14, 0, 0.26, 0.26, 0.18, def.colour);
+        break;
+      case 'bush':
+        b(0, 0, 0, 0.62, 0.62, 0.42, def.colour);
+        b(0.04, 0.04, 0.42, 0.36, 0.36, 0.2, def.colour);
+        break;
+      case 'reeds':
+        // thin stalks with brown heads
+        for (const [dx, dy, h] of [[-0.18, -0.1, 0.5], [0.12, -0.16, 0.6], [0.16, 0.18, 0.44]]) {
+          b(dx, dy, 0, 0.05, 0.05, h, def.colour, false);
+          b(dx, dy, h, 0.08, 0.08, 0.14, '#5a3a1c', false);
+        }
+        break;
+      case 'chest':
+        if (name === 'chest-open') b(0, -0.2, 0.32, 0.6, 0.06, 0.34, def.colour); // the lid stands open behind
+        b(0, 0, 0, 0.6, 0.42, 0.32, def.colour);
+        if (name === 'chest') {
+          b(0, 0, 0.32, 0.6, 0.42, 0.12, def.colour); // the lid
+          b(0, 0.21, 0.2, 0.1, 0.02, 0.14, '#fac775', false); // the clasp
+        }
+        break;
       case 'board':
         b(-0.32, 0, 0, 0.1, 0.1, 1.3, def.colour);
         b(0.32, 0, 0, 0.1, 0.1, 1.3, def.colour);
@@ -795,11 +848,11 @@ export class Renderer {
     }
   }
 
-  plotEdge(c: CanvasRenderingContext2D, p: { x: number; y: number; owner?: unknown }, k: number) {
+  plotEdge(c: CanvasRenderingContext2D, is: Island, p: { x: number; y: number; owner?: unknown }, k: number) {
     // a little inside the plot: on the tile edges it would vanish into the ink outlines of the grid
     const S = LIMITS.plotSize, lo = -0.5 + 0.12, hi = S - 0.5 - 0.12;
     const corners: XY[] = [[p.x + lo, p.y + lo], [p.x + hi, p.y + lo], [p.x + hi, p.y + hi], [p.x + lo, p.y + hi]];
-    const z = 1;
+    const z = plotZ(is, p);
     c.save();
     c.strokeStyle = INK;
     c.lineWidth = 1.5;
@@ -848,9 +901,9 @@ export class Renderer {
       if (sc.reduced && t < 150) {
         c.save();
         c.globalAlpha = 1 - t / 150;
-        this.plotEdge(c, p, 1);
+        this.plotEdge(c, is, p, 1);
         c.restore();
-      } else if (!sc.reduced && t < 300) this.plotEdge(c, p, 1 - t / 300);
+      } else if (!sc.reduced && t < 300) this.plotEdge(c, is, p, 1 - t / 300);
     }
     if (sc.site) {
       // where I could make a home: the plot ground, faint, so the square shows before it is mine
@@ -858,12 +911,12 @@ export class Renderer {
       const S = LIMITS.plotSize, { x, y } = sc.site;
       c.save();
       c.globalAlpha = 0.6;
-      this.face(c, [[x - 0.5, y - 0.5], [x + S - 0.5, y - 0.5], [x + S - 0.5, y + S - 0.5], [x - 0.5, y + S - 0.5]], 1, this.night ? nightTint(PLOT_GROUND) : PLOT_GROUND, false);
+      this.face(c, [[x - 0.5, y - 0.5], [x + S - 0.5, y - 0.5], [x + S - 0.5, y + S - 0.5], [x - 0.5, y + S - 0.5]], plotZ(is, sc.site), this.night ? nightTint(PLOT_GROUND) : PLOT_GROUND, false);
       c.restore();
-      this.plotEdge(c, sc.site, 1);
+      this.plotEdge(c, is, sc.site, 1);
     }
     if (sc.claim && now - sc.claim.t0 < 600 && is.plots[sc.claim.plot]) {
-      this.plotEdge(c, is.plots[sc.claim.plot], sc.reduced ? 1 : clamp01((now - sc.claim.t0) / 600));
+      this.plotEdge(c, is, is.plots[sc.claim.plot], sc.reduced ? 1 : clamp01((now - sc.claim.t0) / 600));
     }
 
     // things that move, with their depth
@@ -1044,12 +1097,21 @@ export class Renderer {
       dx = ph ? 0.08 : -0.08;
       hop += ph ? 2 : 0;
     }
+    const wet = p.fz < Z_SURFACE;
+    if (wet) {
+      // in the water: a ring round the swimmer, and only what is above the surface shows; a slow bob instead of hops
+      this.ripple(c, p.fx, p.fy, now, reduced, false);
+      this.waterline(c, p.fx, p.fy, 0.26);
+      hop = reduced ? 0 : Math.floor(now / TICK) % 2; // in step with the waves
+    }
     c.translate(0, -lift - hop);
     const x = p.fx + dx, y = p.fy - dx, z = p.fz;
     const colour = v.colour === 'white' ? '#ffffff' : COLOURS.find((k) => k.name === v.colour)?.hex ?? '#8f88e6'; // white: a villager
     const skin = SKIN_TONES[v.skin] ?? SKIN_TONES[0];
     const ol = this.tw >= 12;
-    const body = v.sit ? 0.55 : 0.95; // sitting: a shorter body, so the head sits low on the seat
+    // sitting: a shorter body, so the head sits low on the seat; it settles once the walk there is done
+    retarget(p.seat, v.sit && !p.path.length ? 1 : 0, now, reduced ? 1 : 150);
+    const body = 0.95 - SIT_DROP * tween(p.seat, now);
     this.box(c, x, y, z, 0.32, 0.32, body, colour, { outline: ol });
     if (v.hat === 'scarf') this.box(c, x, y, z + body - 0.16, 0.48, 0.48, 0.16, '#ee7b6a', { outline: ol }); // a villager's scarf, wider than the head
     if (p.act?.kind === 'wave' && now - p.act.t0 < 600) {
@@ -1080,13 +1142,65 @@ export class Renderer {
       this.box(c, x, y, hz + 0.18, 0.12, 0.12, 0.08, PANEL, { outline: ol });
     }
     c.restore();
+    if (wet) {
+      this.ripple(c, p.fx, p.fy, now, reduced, true);
+      const k = (now - p.splashT0) / 350;
+      if (k < 1 && !reduced) {
+        // stepping in: four drops fly up and fall back
+        const [sx, sy] = this.P(p.fx, p.fy, Z_SURFACE);
+        c.fillStyle = PANEL;
+        for (const a of [-2.4, -1.9, -1.2, -0.7]) {
+          const r = this.tw * (0.18 + 0.22 * k);
+          c.fillRect(sx + Math.cos(a) * r - 1.5, sy + Math.sin(a) * r * 0.5 - this.tw * 0.35 * Math.sin(Math.PI * k) - 1.5, 3, 3);
+        }
+      }
+    }
+  }
+
+  /** Clips to what is above the water's surface around (x, y): the surface cuts a square body of half-width h. */
+  waterline(c: CanvasRenderingContext2D, x: number, y: number, h: number) {
+    const [lx, ly] = this.P(x - h, y + h, Z_SURFACE), [fx, fy] = this.P(x + h, y + h, Z_SURFACE), [rx, ry] = this.P(x + h, y - h, Z_SURFACE);
+    c.beginPath();
+    c.moveTo(lx - this.tw, -1e5);
+    c.lineTo(rx + this.tw, -1e5);
+    c.lineTo(rx + this.tw, ry);
+    c.lineTo(rx, ry);
+    c.lineTo(fx, fy);
+    c.lineTo(lx, ly);
+    c.lineTo(lx - this.tw, ly);
+    c.closePath();
+    c.clip();
+  }
+
+  /** The rings on the water round a swimmer: the back half before it is drawn, the front half after. */
+  ripple(c: CanvasRenderingContext2D, x: number, y: number, now: number, reduced: boolean, front: boolean, r0 = 0.3) {
+    const [sx, sy] = this.P(x, y, Z_SURFACE);
+    const ring = (r: number, alpha: number) => {
+      c.globalAlpha = alpha;
+      c.beginPath();
+      c.ellipse(sx, sy, r * this.tw * 0.707, r * this.tw * 0.354, 0, front ? 0 : Math.PI, front ? Math.PI : 2 * Math.PI);
+      c.stroke();
+    };
+    c.save();
+    c.strokeStyle = PANEL;
+    c.lineWidth = Math.max(1, this.lw);
+    ring(r0, 0.9);
+    if (!reduced) {
+      // a wider ring spreads out and fades, every 1.6 seconds
+      const k = (now % 1600) / 1600;
+      ring(r0 + 0.25 * k, 0.7 * (1 - k));
+    }
+    c.restore();
   }
 
   pet(c: CanvasRenderingContext2D, is: Island, x: number, y: number, now: number, asleep: boolean, hopT0: number, reduced: boolean, pet: Pet) {
-    const z = zAt(is, Math.round(x), Math.round(y));
+    const wet = swimming(is, Math.round(x), Math.round(y));
+    const z = wet ? Z_SURFACE - 0.12 : zAt(is, Math.round(x), Math.round(y)); // a swimming dog keeps its head up
     const colour = PET_COLOURS.find((k) => k.name === pet.colour)?.hex ?? '#f2ae45';
     const b = (dx: number, dy: number, dz: number, w: number, d: number, h: number, col = colour) => this.box(c, x + dx, y + dy, z + dz, w, d, h, col);
+    if (wet) this.ripple(c, x, y, now, reduced, false, 0.24);
     c.save();
+    if (wet) this.waterline(c, x, y, 0.24);
     const hk = (now - hopT0) / 400;
     if (hk < 1 && !reduced) c.translate(0, -6 * Math.sin(Math.PI * hk));
     const wag = !asleep && !reduced && Math.floor(now / 250) % 2 ? 0.05 : -0.05;
@@ -1141,6 +1255,7 @@ export class Renderer {
       c.fillText('z', sx + 4, sy - f * 12);
     }
     c.restore();
+    if (wet) this.ripple(c, x, y, now, reduced, true, 0.24);
   }
 
   effects(c: CanvasRenderingContext2D, sc: Scene) {
@@ -1188,7 +1303,7 @@ export class Renderer {
       const t = now - sc.gift.t0;
       if (t >= 0 && t < 600) {
         // just above my name label (its middle is 14 px over this point, and it is 22 px tall)
-        const [sx, sy] = this.P(sc.me.fx, sc.me.fy, sc.me.fz + (sc.me.v.sit ? 1.5 : 1.9));
+        const [sx, sy] = this.P(sc.me.fx, sc.me.fy, sc.me.fz + 1.9 - SIT_DROP * tween(sc.me.seat, now));
         const rise = sc.reduced ? 0 : 8 * easeOut(t / 600);
         const s = sc.reduced ? 1 : 0.95 + 0.05 * easeOut(t / 150);
         c.globalAlpha = Math.min(1, t / 150, (600 - t) / 200);
@@ -1205,7 +1320,7 @@ export class Renderer {
     type R = { x: number; y: number; w: number; h: number };
     const list: L[] = [];
     for (const p of sc.players) {
-      const [sx, sy] = this.P(p.fx, p.fy, p.fz + (p.v.sit ? 1.5 : 1.9));
+      const [sx, sy] = this.P(p.fx, p.fy, p.fz + 1.9 - SIT_DROP * tween(p.seat, now));
       if (sx < -200 || sx > this.W + 200 || sy < -200 || sy > this.H + 200) continue;
       list.push({ p, x: sx, y: sy - 14 - p.hop * 2, w: c.measureText(p.v.name).width + 16, h: 22 });
     }
@@ -1445,5 +1560,77 @@ export function drawIcon(canvas: HTMLCanvasElement, thing: string | { char: Play
     const rp = newRP(thing.char, { ...is, tiles: [{ b: [] }] }, -1e9, false);
     rp.fz = 0;
     r.character(c, rp, 1000, true);
+  }
+}
+
+/** Where a map's tiles go on its canvas: the island from above, turned `rot` quarter turns as the view is, as a diamond twice as wide as tall. */
+export function mapMatrix(canvas: HTMLCanvasElement, w: number, rot = 0) {
+  const k = canvas.width / (2 * w);
+  let m = new DOMMatrix([k, k / 2, -k, k / 2, canvas.width / 2, (canvas.height - k * w) / 2]);
+  for (let i = 0; i < rot; i++) m = m.multiply(new DOMMatrix([0, 1, -1, 0, w, 0])); // a quarter turn: (x, y) to (w - y, x)
+  return m;
+}
+
+/** The tile under a point on a map, from a pointer event's client coordinates. */
+export function mapTile(canvas: HTMLCanvasElement, w: number, rot: number, cx: number, cy: number): XY {
+  const r = canvas.getBoundingClientRect();
+  const p = mapMatrix(canvas, w, rot).inverse().transformPoint({ x: ((cx - r.left) * canvas.width) / r.width, y: ((cy - r.top) * canvas.height) / r.height });
+  return [Math.floor(p.x), Math.floor(p.y)];
+}
+
+export interface MapMark { x: number; y: number; colour: string; me?: boolean }
+
+/** The island from above, a pixel a tile: water, light where it is shallow enough to swim; ground by height; trees, homes, the board and chests. */
+export function drawMap(canvas: HTMLCanvasElement, is: Island, marks: MapMark[] = [], rot = 0) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round((canvas.clientWidth || 320) * dpr);
+  canvas.height = Math.round(canvas.width / 2);
+  const w = is.w;
+  const img = new ImageData(w, w);
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+    const t = at(is, x, y)!;
+    const def = t.i ? item(t.i) : undefined;
+    let col: string;
+    if (isWater(t)) col = shallow(is, x, y) ? '#7cc0ea' : WATER;
+    else if (t.i === 'chest' || t.i === 'chest-open') col = '#ffd24d';
+    else if (t.i === 'board') col = INK;
+    else if (def && def.shape !== 'flower' && def.shape !== 'reeds') col = def.shape === 'tree' || def.shape === 'bush' ? shade(def.colour, 0.8) : def.colour;
+    else col = shade(block(t.b[t.b.length - 1])?.colour ?? WATER, 0.88 + 0.06 * Math.min(4, height(t))); // what is on top: a roof shows a home
+    const i = (y * w + x) * 4;
+    for (let k = 0; k < 3; k++) img.data[i + k] = parseInt(col.slice(1 + 2 * k, 3 + 2 * k), 16);
+    img.data[i + 3] = 255;
+  }
+  const tiles = document.createElement('canvas');
+  tiles.width = tiles.height = w;
+  tiles.getContext('2d')!.putImageData(img, 0, 0);
+  const c = canvas.getContext('2d')!;
+  const m = mapMatrix(canvas, w, rot);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, canvas.width, canvas.height);
+  c.setTransform(m);
+  c.imageSmoothingEnabled = false;
+  c.drawImage(tiles, 0, 0);
+  // homes: a line round each claimed plot
+  c.strokeStyle = INK;
+  c.lineWidth = 0.35;
+  for (const p of is.plots) if (p.owner) c.strokeRect(p.x, p.y, LIMITS.plotSize, LIMITS.plotSize);
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  for (const mk of [...marks].sort((a, b) => Number(!!a.me) - Number(!!b.me))) {
+    const p = m.transformPoint({ x: mk.x + 0.5, y: mk.y + 0.5 });
+    c.beginPath();
+    c.arc(p.x, p.y, (mk.me ? 5 : 3.5) * dpr, 0, Math.PI * 2);
+    c.fillStyle = mk.colour;
+    c.fill();
+    c.lineWidth = 1.5 * dpr;
+    c.strokeStyle = INK;
+    c.stroke();
+    if (mk.me) {
+      // me: a white ring outside the dot, so it shows without relying on colour
+      c.beginPath();
+      c.arc(p.x, p.y, 8 * dpr, 0, Math.PI * 2);
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 2 * dpr;
+      c.stroke();
+    }
   }
 }

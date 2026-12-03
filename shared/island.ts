@@ -104,16 +104,23 @@ export function plotAt(is: Island, x: number, y: number): number {
 /** Shared land: every tile that is not on a plot. */
 export const isShared = (is: Island, x: number, y: number) => plotAt(is, x, y) < 0;
 
-/** Why the 6 by 6 square with its top-left at (x, y) cannot become a home. A home takes flat, empty grass that is on no plot. */
-export function siteDeny(is: Island, x: number, y: number): 'taken' | 'site' | null {
+/**
+ * Why the 6 by 6 square with its top-left at (x, y) cannot become a home. A home takes flat, empty grass on no plot, at any
+ * height: a flat hilltop will do. Homes keep a tile of shared land between them, corners included.
+ */
+export function siteDeny(is: Island, x: number, y: number): 'taken' | 'near' | 'site' | null {
   const S = LIMITS.plotSize;
   let why: 'site' | null = null;
+  let level = -1;
   for (let ty = y; ty < y + S; ty++) for (let tx = x; tx < x + S; tx++) {
     if (plotAt(is, tx, ty) >= 0) return 'taken';
     const t = at(is, tx, ty);
-    if (!t || t.i || t.b.length !== 1 || t.b[0] !== 'grass') why = 'site';
+    if (!t || t.i || isWater(t) || t.b.includes(AIR) || top(t) !== 'grass' || (level >= 0 && t.b.length !== level)) why = 'site';
+    else level = t.b.length;
   }
-  return why;
+  if (why) return why;
+  for (let ty = y - 1; ty <= y + S; ty++) for (let tx = x - 1; tx <= x + S; tx++) if (plotAt(is, tx, ty) >= 0) return 'near';
+  return null;
 }
 
 /** A square for a home that takes in (x, y), as near its middle as the land allows, or null. */
@@ -133,6 +140,17 @@ export function canBuildAt(is: Island, x: number, y: number, fp: string, room = 
   if (p < 0) return true;
   const plot = is.plots[p];
   return plot.owner!.fp === fp || plot.friends.includes(fp);
+}
+
+/** Water within two tiles of land, bridges included, where people can swim. The open sea further out is too deep. */
+export function shallow(is: Island, x: number, y: number): boolean {
+  const t = at(is, x, y);
+  if (!t || !isWater(t)) return false;
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const n = at(is, x + dx, y + dy);
+    if (n && !isWater(n)) return true;
+  }
+  return false;
 }
 
 export function walkable(t: Tile | undefined): boolean {
@@ -255,9 +273,9 @@ export function remove(is: Island, x: number, y: number, z?: number): string {
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 /**
- * Shortest path from a to b, as the tiles after a. `blocked` tiles (other characters) cannot be
- * the destination. When `seat` is set, b may be a seat item: the walk ends by stepping onto it.
- * Returns null when there is no way.
+ * Shortest path from a to b, as the tiles after a. People swim through shallow water from ground at most one level up, but a
+ * step in water counts as three, so a walk keeps to land unless swimming is much shorter. `blocked` tiles (other characters)
+ * cannot be the destination. When `seat` is set, b may be a seat item: the walk ends by stepping onto it. Null: no way.
  */
 export function findPath(
   is: Island, a: [number, number], b: [number, number],
@@ -267,32 +285,40 @@ export function findPath(
   const start = at(is, a[0], a[1]);
   if (!end || !start) return null;
   if (a[0] === b[0] && a[1] === b[1]) return [];
-  const endOk = opts.seat ? !!end.i && !!item(end.i)?.seat : walkable(end);
+  const endOk = opts.seat ? !!end.i && !!item(end.i)?.seat : walkable(end) || shallow(is, b[0], b[1]);
   if (!endOk || opts.blocked?.(b[0], b[1])) return null;
+  // the cheapest way first: tiles wait in a list for each cost, and land steps cost 1, water steps SWIM_COST
+  const cost = new Int32Array(is.w * is.w).fill(-1);
   const prev = new Int32Array(is.w * is.w).fill(-1);
   const startI = a[1] * is.w + a[0];
   const endI = b[1] * is.w + b[0];
-  prev[startI] = startI;
-  const queue = [startI];
-  for (let q = 0; q < queue.length; q++) {
-    const cur = queue[q];
-    const cx = cur % is.w, cy = (cur / is.w) | 0;
-    const ct = is.tiles[cur];
-    for (const [dx, dy] of DIRS) {
-      const nx = cx + dx, ny = cy + dy;
-      const nt = at(is, nx, ny);
-      const ni = ny * is.w + nx;
-      if (!nt || prev[ni] >= 0) continue;
-      // the start may be a seat (standing up); a seat is only entered as the last step of a sit
-      const ok = (ni === endI && opts.seat ? Math.abs(height(ct) - height(nt)) <= 1 : canStep(ct, nt)) && withArrow(nt, dx, dy);
-      if (!ok) continue;
-      prev[ni] = cur;
-      if (ni === endI) {
+  cost[startI] = 0;
+  const lists: number[][] = [[startI]];
+  for (let d = 0; d < lists.length; d++) {
+    for (const cur of lists[d] ?? []) {
+      if (cost[cur] !== d) continue; // reached more cheaply since
+      if (cur === endI) {
         const path: [number, number][] = [];
         for (let i = endI; i !== startI; i = prev[i]) path.push([i % is.w, (i / is.w) | 0]);
         return path.reverse();
       }
-      queue.push(ni);
+      const cx = cur % is.w, cy = (cur / is.w) | 0;
+      const ct = is.tiles[cur];
+      for (const [dx, dy] of DIRS) {
+        const nx = cx + dx, ny = cy + dy;
+        const nt = at(is, nx, ny);
+        if (!nt) continue;
+        const ni = ny * is.w + nx;
+        const swim = isWater(nt);
+        // the start may be a seat (standing up); a seat is only entered as the last step of a sit
+        const ok = (ni === endI && opts.seat ? Math.abs(height(ct) - height(nt)) <= 1
+          : swim ? height(ct) <= 1 && shallow(is, nx, ny) : canStep(ct, nt)) && withArrow(nt, dx, dy);
+        const nd = d + (swim ? SWIM_COST : 1);
+        if (!ok || (cost[ni] >= 0 && cost[ni] <= nd)) continue;
+        cost[ni] = nd;
+        prev[ni] = cur;
+        (lists[nd] ??= []).push(ni);
+      }
     }
   }
   return null;
@@ -312,107 +338,434 @@ function rng(seed: number) {
   };
 }
 
-// Plot layout per size: column gap and row gap between the 2×3 plot sites around the centre.
-const LAYOUT: Record<Size, { colGap: number; rowGap: number; radius: number }> = {
-  small: { colGap: 1, rowGap: 3, radius: 13.6 },
-  medium: { colGap: 3, rowGap: 5, radius: 20.5 },
-  large: { colGap: 5, rowGap: 7, radius: 28 },
-};
-
-export function generate(seed: number, size: Size, name: string, id: string): Island {
-  const w = SIZES[size].grid;
-  const r = rng(seed);
-  const c = w / 2;
-  const { colGap, rowGap, radius } = LAYOUT[size];
-  const S = LIMITS.plotSize;
-
-  // low-res noise wobbles the coast so the island is rounded but not a circle
-  const wob = Array.from({ length: 16 }, () => r() * 2 - 1);
-  const coast = (x: number, y: number) => {
-    const a = Math.atan2(y - c, x - c);
-    const f = ((a + Math.PI) / (2 * Math.PI)) * 16;
-    const i = Math.floor(f) % 16, j = (i + 1) % 16, k = f - Math.floor(f);
-    return radius + (wob[i] * (1 - k) + wob[j] * k) * 1.6;
+/** Smooth value noise: seeded random values on a grid `cell` tiles apart, blended smoothly in between. Gives 0 to 1. */
+function noise(r: () => number, w: number, cell: number) {
+  const n = Math.ceil(w / cell) + 2;
+  const g = Array.from({ length: n * n }, r);
+  const s = (t: number) => t * t * (3 - 2 * t);
+  return (x: number, y: number) => {
+    const fx = x / cell, fy = y / cell, ix = Math.floor(fx), iy = Math.floor(fy), sx = s(fx - ix), sy = s(fy - iy);
+    const v = (i: number, j: number) => g[j * n + i];
+    const top = v(ix, iy) + (v(ix + 1, iy) - v(ix, iy)) * sx;
+    const bottom = v(ix, iy + 1) + (v(ix + 1, iy + 1) - v(ix, iy + 1)) * sx;
+    return top + (bottom - top) * sy;
   };
+}
 
-  const tiles: Tile[] = [];
-  for (let y = 0; y < w; y++) {
-    for (let x = 0; x < w; x++) {
-      const d = Math.hypot(x + 0.5 - c, y + 0.5 - c);
-      const edge = coast(x + 0.5, y + 0.5);
-      tiles.push(d > edge ? { b: [] } : { b: [d > edge - 2 ? 'sand' : 'grass'] });
+/** Steps to the nearest tile where `from` holds, counting diagonal steps as one; -1 where none is reachable. */
+function distances(w: number, from: (i: number) => boolean): Int32Array {
+  const d = new Int32Array(w * w).fill(-1);
+  const queue: number[] = [];
+  for (let i = 0; i < w * w; i++) if (from(i)) { d[i] = 0; queue.push(i); }
+  for (let q = 0; q < queue.length; q++) {
+    const i = queue[q], x = i % w, y = (i / w) | 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy, ni = ny * w + nx;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= w || d[ni] >= 0) continue;
+      d[ni] = d[i] + 1;
+      queue.push(ni);
     }
   }
-  const is: Island = { id, name, size, w, tiles, plots: [], progress: {}, unlocked: [], bags: {} };
+  return d;
+}
 
-  // six flat, empty patches of grass in two rows around a street with the notice board: good spots for homes.
-  // They are also the six plot slots, unowned until a player makes a home, which can be on any flat, empty grass.
-  const rowW = 3 * S + 2 * colGap;
-  const x0 = Math.round(c - rowW / 2);
-  const y0 = Math.round(c - rowGap / 2) - S;
-  for (const row of [0, 1]) {
-    for (const col of [0, 1, 2]) {
-      is.plots.push({ x: x0 + col * (S + colGap), y: y0 + row * (S + rowGap), friends: [], pet: null, room: newRoom() });
-    }
-  }
-  const protectedTile = (x: number, y: number, m: number) =>
-    (x >= x0 - m && x < x0 + rowW + m && y >= y0 - m && y < y0 + 2 * S + rowGap + m);
-
-  const landTiles = () => {
-    const out: [number, number][] = [];
-    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
-      if (!protectedTile(x, y, 2) && top(tiles[y * w + x]) === 'grass') out.push([x, y]);
-    }
-    return out;
-  };
-  const pick = (list: [number, number][]) => list[Math.floor(r() * list.length)];
-
-  // one or two hills; Chebyshev distance keeps neighbours within one level so they stay walkable
-  const hills = 1 + Math.floor(r() * 2);
-  for (let h = 0; h < hills; h++) {
-    const spot = pick(landTiles());
-    if (!spot) break;
-    const peak = 3 + Math.floor(r() * 2);
-    for (let y = spot[1] - peak; y <= spot[1] + peak; y++) {
-      for (let x = spot[0] - peak; x <= spot[0] + peak; x++) {
-        const t = at(is, x, y);
-        if (!t || top(t) !== 'grass' || protectedTile(x, y, 1)) continue;
-        const hgt = Math.max(1, peak - Math.max(Math.abs(x - spot[0]), Math.abs(y - spot[1])));
-        if (hgt > height(t)) t.b = [...Array(hgt - 1).fill('stone'), 'grass'];
+/** Lowers (sign 1) or raises (sign -1) every tile not held until each is within one level of its neighbours, diagonals too. */
+function settle(w: number, v: Int32Array, held: Uint8Array, sign: 1 | -1) {
+  for (let changed = true, pass = 0; changed; pass++) {
+    changed = false;
+    for (let k = 0; k < w * w; k++) {
+      const i = pass % 2 ? w * w - 1 - k : k; // sweeping both ways in turn, a change crosses the grid in one pass
+      if (held[i]) continue;
+      const x = i % w, y = (i / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= w) continue;
+        const n = v[ny * w + nx] + sign;
+        if (sign * (v[i] - n) > 0) { v[i] = n; changed = true; }
       }
     }
   }
+}
 
-  // a pond on flat grass
-  const flat = landTiles().filter(([x, y]) => {
-    for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
-      const t = at(is, x + dx, y + dy);
-      if (!t || height(t) !== 1 || top(t) !== 'grass') return false;
+/** Every tile there is a way to from `from`, walking and swimming as players do: each tile's step back towards it, or -1. */
+function flood(is: Island, from: [number, number], ignoreItems = false): Int32Array {
+  const w = is.w, prev = new Int32Array(w * w).fill(-1), start = from[1] * w + from[0];
+  prev[start] = start;
+  const queue = [start];
+  for (let q = 0; q < queue.length; q++) {
+    const i = queue[q], ct = is.tiles[i], x = i % w, y = (i / w) | 0;
+    for (const [dx, dy] of DIRS) {
+      const nx = x + dx, ny = y + dy, nt = at(is, nx, ny), ni = ny * w + nx;
+      if (!nt || prev[ni] >= 0) continue;
+      const ok = isWater(nt) ? height(ct) <= 1 && shallow(is, nx, ny) : ignoreItems ? Math.abs(height(ct) - height(nt)) <= 1 : canStep(ct, nt);
+      if (ok) { prev[ni] = i; queue.push(ni); }
     }
-    return true;
+  }
+  return prev;
+}
+
+// Per size: how the land lies (the seed picks one: a single island of a few lobes, two or three islands, or many small
+// ones), how much land there is (as the radius of one round island), and how many flat hilltops, ponds, rivers and little
+// islands with a chest it gets.
+type Layout = 'one' | 'two' | 'three' | 'many';
+const LAYOUT: Record<Size, { layouts: Layout[]; radius: number; tops: number; ponds: number; rivers: number; islets: number }> = {
+  small: { layouts: ['one'], radius: 14, tops: 0, ponds: 1, rivers: 0, islets: 0 },
+  medium: { layouts: ['one', 'two'], radius: 20.5, tops: 1, ponds: 1, rivers: 1, islets: 0 },
+  large: { layouts: ['one', 'two', 'three'], radius: 25, tops: 2, ponds: 1, rivers: 1, islets: 1 },
+  huge: { layouts: ['one', 'three', 'many'], radius: 38, tops: 3, ponds: 2, rivers: 2, islets: 2 },
+};
+const ISLANDS: Record<Layout, number> = { one: 1, two: 2, three: 3, many: 6 };
+const ISLET = 2; // a little island's radius in tiles
+// how near other land comes to a little island's middle: its own land reaches ISLET out, both have shallow water
+// two tiles out, so at 8 a tile of deep water lies between (every walk changes the distance by at most one a step)
+const ISLET_GAP = 8;
+const SWIM_COST = 3; // a step through water counts as this many on land, so walks keep to land when they can
+const BRIDGE_MAX = 14; // the longest bridge the generator builds to join an island to the rest
+
+/**
+ * A new island from a seed: the same seed and size always give the same island. One island of a few lobes, or a group of
+ * islands a swim or a bridge apart, with coves, beaches and a stretch of rocky shore; land that rolls in terraces one level
+ * at a time; a flat patch for each home here and there, some up on the hills, with paths to a little plaza with the notice
+ * board; flat hilltops; ponds, and rivers from them to the sea with a bridge each; woods, meadows, rocks, bushes and reeds;
+ * and little islands with a chest, out of reach.
+ */
+export function generate(seed: number, size: Size, name: string, id: string): Island {
+  const r = rng(seed);
+  // a try where something does not fit (the homes, the little islands, a way to every home) goes on with the next numbers
+  for (let tries = 0; tries < 60; tries++) {
+    const is = tryIsland(r, size, name, id, tries >= 30);
+    if (is) return is;
+  }
+  throw new Error(`no ${size} island fits seed ${seed}`); // never seen: the generator checks run it over many seeds
+}
+
+function tryIsland(r: () => number, size: Size, name: string, id: string, plain: boolean): Island | null {
+  const w = SIZES[size].grid;
+  const c = w / 2;
+  const L = LAYOUT[size];
+  const S = LIMITS.plotSize;
+  const N = w * w;
+  const idx = (x: number, y: number) => y * w + x;
+  const inGrid = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < w;
+  const pick = <T,>(list: T[]) => list[Math.floor(r() * list.length)];
+
+  // the land: wobbly round lobes, overlapping into one island, or a channel apart. After many tries: one plain island.
+  type Lobe = { x: number; y: number; r: number; k: number[][] };
+  const lobe = (x: number, y: number, rad: number): Lobe => ({ x, y, r: rad, k: [9, 5].map((n) => Array.from({ length: n }, () => r() * 2 - 1)) });
+  const fits = (x: number, y: number, rad: number) => x - rad >= 3 && y - rad >= 3 && x + rad <= w - 3 && y + rad <= w - 3;
+  const layout = plain ? 'one' : pick(L.layouts);
+  const lobes: Lobe[] = [];
+  if (layout === 'one') {
+    const R = L.radius * (plain ? 1 : 0.8);
+    lobes.push(lobe(c + (r() - 0.5) * 3, c + (r() - 0.5) * 3, R));
+    const more = plain ? 0 : 2 + Math.floor(r() * 2);
+    for (let k = 0; k < 40 && lobes.length <= more; k++) {
+      const a = r() * 2 * Math.PI, d = R * (0.45 + 0.3 * r()), rad = R * (0.4 + 0.25 * r());
+      const x = lobes[0].x + Math.cos(a) * d, y = lobes[0].y + Math.sin(a) * d;
+      if (fits(x, y, rad)) lobes.push(lobe(x, y, rad));
+    }
+  } else {
+    const rad = L.radius / Math.sqrt(ISLANDS[layout]);
+    lobes.push(lobe(c + (r() - 0.5) * w * 0.3, c + (r() - 0.5) * w * 0.3, rad * (0.95 + 0.2 * r())));
+    for (let k = 0; k < 300 && lobes.length < ISLANDS[layout]; k++) {
+      // beside one already there, a channel of one to four tiles away
+      const base = pick(lobes), a = r() * 2 * Math.PI, rr = rad * (0.75 + 0.35 * r());
+      const d = base.r + rr + 1 + r() * 3;
+      const x = base.x + Math.cos(a) * d, y = base.y + Math.sin(a) * d;
+      if (fits(x, y, rr) && lobes.every((o) => Math.hypot(o.x - x, o.y - y) >= o.r + rr + 1)) lobes.push(lobe(x, y, rr));
+    }
+  }
+  const wave = (k: number[], a: number) => {
+    const f = ((a + Math.PI) / (2 * Math.PI)) * k.length, i = Math.floor(f) % k.length, t = f - Math.floor(f);
+    return k[i] * (1 - t) + k[(i + 1) % k.length] * t;
+  };
+  const inLobe = (o: Lobe, x: number, y: number) => {
+    const a = Math.atan2(y - o.y, x - o.x);
+    return Math.hypot(x - o.x, y - o.y) <= o.r * (1 + 0.08 * wave(o.k[0], a) + 0.12 * wave(o.k[1], a));
+  };
+
+  // little islands out at sea, chosen before the coast: land keeps ISLET_GAP tiles from each, curving into a bay where it
+  // would come nearer, so they are out of swimming reach
+  const isles: [number, number][] = [];
+  for (let k = 0; k < L.islets; k++) {
+    const spots: [number, number][] = [];
+    for (let y = ISLET + 2; y < w - ISLET - 2; y++) for (let x = ISLET + 2; x < w - ISLET - 2; x++) {
+      if (lobes.every((o) => Math.hypot(o.x - x, o.y - y) >= o.r * 1.1 + 4)
+        && isles.every(([ix, iy]) => Math.max(Math.abs(ix - x), Math.abs(iy - y)) >= 2 * ISLET + 6)) spots.push([x, y]);
+    }
+    if (!spots.length) return null;
+    isles.push(pick(spots));
+  }
+  const nearIsle = (x: number, y: number) => isles.some(([ix, iy]) => Math.max(Math.abs(ix - x), Math.abs(iy - y)) < ISLET_GAP);
+  const land = new Uint8Array(N);
+  for (let y = 2; y < w - 2; y++) for (let x = 2; x < w - 2; x++) {
+    land[idx(x, y)] = lobes.some((o) => inLobe(o, x + 0.5, y + 0.5)) && !nearIsle(x, y) ? 1 : 0;
+  }
+  // the pieces of land: crumbs of under 16 tiles go back to the sea; the biggest piece gets the notice board
+  const piece = new Int32Array(N).fill(-1);
+  let main = -1, mainSize = 0;
+  for (let i0 = 0; i0 < N; i0++) {
+    if (!land[i0] || piece[i0] >= 0) continue;
+    const cells = [i0];
+    piece[i0] = i0;
+    for (let q = 0; q < cells.length; q++) for (const [dx, dy] of DIRS) {
+      const x = (cells[q] % w) + dx, y = ((cells[q] / w) | 0) + dy;
+      if (inGrid(x, y) && land[idx(x, y)] && piece[idx(x, y)] < 0) { piece[idx(x, y)] = i0; cells.push(idx(x, y)); }
+    }
+    if (cells.length < 16) for (const i of cells) land[i] = 0;
+    else if (cells.length > mainSize) [main, mainSize] = [i0, cells.length];
+  }
+  const shore = distances(w, (i) => !land[i]); // steps to the sea
+
+  // heights from smooth noise, in terraces
+  const fA = noise(r, w, 7 + w / 12), fB = noise(r, w, (7 + w / 12) / 2);
+  const roll = (x: number, y: number) => (fA(x, y) * 2 + fB(x, y)) / 3;
+  const h0 = new Int32Array(N);
+  for (let i = 0; i < N; i++) if (land[i]) h0[i] = 1 + Math.floor(Math.max(0, roll(i % w, (i / w) | 0) - 0.45) * 8);
+
+  // flat squares, each at one level: a little plaza for the notice board, a patch for each home, and hilltops. A square's
+  // level is at most its distance to the sea, and two squares differ by at most their distance apart, so the land between
+  // can always slope one level a step.
+  type Flat = { x: number; y: number; s: number; l: number };
+  const flats: Flat[] = [];
+  const square = (x: number, y: number, s: number) => {
+    let near = Infinity;
+    const hs: number[] = [];
+    for (let ty = y; ty < y + s; ty++) for (let tx = x; tx < x + s; tx++) {
+      if (!inGrid(tx, ty) || !land[idx(tx, ty)]) return null;
+      near = Math.min(near, shore[idx(tx, ty)]);
+      hs.push(h0[idx(tx, ty)]);
+    }
+    return { shore: near, mid: hs.sort((a, b) => a - b)[hs.length >> 1], piece: piece[idx(x, y)] };
+  };
+  const apart = (x: number, y: number, s: number, l: number, gap: number) => flats.every((f) => {
+    const d = Math.max(f.x - (x + s - 1), x - (f.x + f.s - 1), f.y - (y + s - 1), y - (f.y + f.s - 1)); // steps between them
+    return d >= gap + 1 && d >= Math.abs(f.l - l);
   });
-  const pond = pick(flat);
-  if (pond) {
-    for (let y = pond[1] - 2; y <= pond[1] + 2; y++) for (let x = pond[0] - 2; x <= pond[0] + 2; x++) {
-      if (Math.hypot(x - pond[0], y - pond[1]) <= 2.2) at(is, x, y)!.b = [];
+  const homeSquares: { x: number; y: number; shore: number; mid: number }[] = [];
+  for (let y = 0; y <= w - S; y++) for (let x = 0; x <= w - S; x++) {
+    const q = square(x, y, S);
+    if (q) homeSquares.push({ x, y, ...q });
+  }
+  // a little green, 7 by 7, near the middle of the biggest piece, where players arrive: a plaza round the notice board
+  let mx = 0, my = 0;
+  for (let i = 0; i < N; i++) if (land[i] && piece[i] === main) { mx += i % w; my += (i / w) | 0; }
+  [mx, my] = [mx / mainSize, my / mainSize];
+  let green: Flat | null = null, best = Infinity;
+  for (let y = 0; y < w - 6; y++) for (let x = 0; x < w - 6; x++) {
+    const q = square(x, y, 7);
+    if (!q || q.piece !== main || q.shore < 2) continue;
+    const score = Math.hypot(x + 3 - mx, y + 3 - my) + r() * 4;
+    if (score < best) [green, best] = [{ x, y, s: 7, l: 1 }, score];
+  }
+  if (!green) return null;
+  flats.push(green);
+  const [bx, by] = [green.x + 3, green.y + 3];
+  // the homes: the first half round the green at its level, the rest further off at the level of the land, up on the
+  // hills. The hilltops go in between: they need a square well inland, and the homes further off fit round them
+  const gap = size === 'small' || plain ? 1 : 2, minShore = size === 'small' || plain ? 1 : 2, spread = size === 'small' ? 2 : w / 5;
+  const homes: Flat[] = [];
+  const near = Math.ceil(SIZES[size].homes / 2);
+  const placeHome = (k: number) => {
+    let home: Flat | null = null;
+    best = Infinity;
+    for (const q of homeSquares) {
+      const l = k < near ? 1 : Math.max(1, Math.min(q.shore, q.mid));
+      if (q.shore < minShore || !apart(q.x, q.y, S, l, gap)) continue;
+      const score = Math.hypot(q.x + S / 2 - bx, q.y + S / 2 - by) + r() * spread;
+      if (score < best) [home, best] = [{ x: q.x, y: q.y, s: S, l }, score];
+    }
+    if (home) { flats.push(home); homes.push(home); }
+    return !!home;
+  };
+  for (let k = 0; k < near; k++) if (!placeHome(k)) return null;
+  // hilltops a level above the land around them, as high as the sea lets them
+  const tops: Flat[] = [];
+  for (let k = 0; k < L.tops; k++) {
+    let top: Flat | null = null;
+    best = -Infinity;
+    for (const q of homeSquares) {
+      const l = Math.min(q.shore, Math.max(2, q.mid + 1));
+      if (q.shore < 3 || !apart(q.x, q.y, S, l, 2)) continue;
+      if (l + r() > best) [top, best] = [{ x: q.x, y: q.y, s: S, l }, l + r()];
+    }
+    if (!top && !plain) return null;
+    if (top) { flats.push(top); tops.push(top); }
+  }
+  for (let k = near; k < SIZES[size].homes; k++) if (!placeHome(k)) return null;
+  const held = new Uint8Array(N), level = new Int32Array(N);
+  for (const f of flats) for (let y = f.y; y < f.y + f.s; y++) for (let x = f.x; x < f.x + f.s; x++) { held[idx(x, y)] = 1; level[idx(x, y)] = f.l; }
+  // how high the flats make the land around them: water goes only where this is below 0, out of their way
+  const lift = new Int32Array(N).fill(-99);
+  for (let i = 0; i < N; i++) if (held[i]) lift[i] = level[i];
+  settle(w, lift, held, -1);
+
+  // ponds, and a river from a pond to the sea, at sea level: water has no height
+  const fresh = new Uint8Array(N);
+  const ponds: [number, number][] = [];
+  for (let k = 0; k < L.ponds; k++) {
+    const spots: [number, number][] = [];
+    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+      if (shore[idx(x, y)] >= (w > 32 ? 6 : 4) && lift[idx(x, y)] <= -4 && ponds.every(([px, py]) => Math.hypot(px - x, py - y) > 12)) spots.push([x, y]);
+    }
+    if (!spots.length) break;
+    const [px, py] = pick(spots);
+    ponds.push([px, py]);
+    const rad = size === 'huge' ? 2.8 : 2.2;
+    for (let y = py - 3; y <= py + 3; y++) for (let x = px - 3; x <= px + 3; x++) if (Math.hypot(x - px, y - py) <= rad) fresh[idx(x, y)] = 1;
+  }
+  const rivers: [number, number][][] = [];
+  const meander = noise(r, w, 5);
+  for (let k = 0; k < L.rivers && k < ponds.length; k++) {
+    // the cheapest way to the sea through low land, winding with the noise, round the flats
+    const cost = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
+    const open: number[] = [];
+    for (let i = 0; i < N; i++) if (fresh[i] && Math.hypot((i % w) - ponds[k][0], ((i / w) | 0) - ponds[k][1]) < 4) { cost[i] = 0; open.push(i); }
+    let end = -1;
+    while (open.length) {
+      let bi = 0;
+      for (let j = 1; j < open.length; j++) if (cost[open[j]] < cost[open[bi]]) bi = j;
+      const i = open.splice(bi, 1)[0], x = i % w, y = (i / w) | 0;
+      if (!land[i]) { end = i; break; }
+      for (const [dx, dy] of DIRS) {
+        const nx = x + dx, ny = y + dy, ni = idx(nx, ny);
+        if (!inGrid(nx, ny) || lift[ni] >= 0) continue;
+        const nc = cost[i] + 1 + 14 * meander(nx, ny) ** 2 + 2 * h0[ni]; // winding through the low parts of the noise
+        if (nc < cost[ni]) { cost[ni] = nc; prev[ni] = i; open.push(ni); }
+      }
+    }
+    if (end < 0) continue;
+    const path: [number, number][] = [];
+    for (let i = prev[end]; i >= 0 && !fresh[i]; i = prev[i]) path.push([i % w, (i / w) | 0]);
+    if (!path.length) continue; // the pond opens straight into the sea
+    for (const [x, y] of path) {
+      fresh[idx(x, y)] = 1;
+      if (w >= 64) for (const [dx, dy] of [[1, 0], [0, 1]]) if (land[idx(x + dx, y + dy)] && lift[idx(x + dx, y + dy)] < 0) fresh[idx(x + dx, y + dy)] = 1; // two wide
+    }
+    rivers.push(path.reverse());
+  }
+
+  // the heights: water at 0, the flats at their level, beaches one to three tiles wide at 1, and the rest from the noise,
+  // lowered and raised until no step is more than a level
+  const beachW = noise(r, w, 6);
+  const beach = (i: number) => shore[i] <= 1 + Math.floor(beachW(i % w, (i / w) | 0) * 3);
+  const water = (i: number) => !land[i] || !!fresh[i];
+  const h = new Int32Array(N);
+  const fixed = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    fixed[i] = water(i) || held[i] ? 1 : 0;
+    h[i] = water(i) ? 0 : held[i] ? level[i] : beach(i) ? 1 : h0[i];
+  }
+  settle(w, h, fixed, 1);
+  for (let i = 0; i < N; i++) if (!fixed[i]) h[i] = Math.max(h[i], lift[i]);
+
+  // the tiles: sand on beaches, stone on the rocky stretch of shore, grass on stone on the hills, and grass on every flat
+  const rocky = r() * 2 * Math.PI;
+  const isRocky = (x: number, y: number) => {
+    const a = Math.atan2(y - c, x - c);
+    return Math.abs(Math.atan2(Math.sin(a - rocky), Math.cos(a - rocky))) < 0.35;
+  };
+  const tiles: Tile[] = [];
+  for (let i = 0; i < N; i++) {
+    const x = i % w, y = (i / w) | 0;
+    if (!h[i]) { tiles.push({ b: [] }); continue; }
+    const ground = held[i] ? 'grass' : shore[i] <= 2 && isRocky(x, y) ? 'stone' : h[i] === 1 && beach(i) ? 'sand' : 'grass';
+    tiles.push({ b: h[i] === 1 ? [ground] : [...Array(h[i] - 1).fill('stone'), 'grass'] });
+  }
+  const is: Island = { id, name, size, w, tiles, plots: [], progress: {}, unlocked: [], bags: {} };
+  for (const f of homes) is.plots.push({ x: f.x, y: f.y, friends: [], pet: null, room: newRoom() });
+
+  // a bridge over each river, near its middle, from bank to bank
+  const bridges: [number, number][] = [];
+  const lay = (span: [number, number][]) => { for (const [x, y] of span) at(is, x, y)!.b = ['bridge']; bridges.push(span[0]); };
+  for (const path of rivers) {
+    const order = path.map((_, k) => k).sort((a, b) => Math.abs(a - path.length / 2) - Math.abs(b - path.length / 2));
+    const span = (k: number) => {
+      const [x, y] = path[k];
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        let a = 0, b = 0;
+        while (a < 3 && isWater(at(is, x - (a + 1) * dx, y - (a + 1) * dy) ?? { b: ['x'] })) a++;
+        while (b < 3 && isWater(at(is, x + (b + 1) * dx, y + (b + 1) * dy) ?? { b: ['x'] })) b++;
+        const ends = [at(is, x - (a + 1) * dx, y - (a + 1) * dy), at(is, x + (b + 1) * dx, y + (b + 1) * dy)];
+        if (ends.every((t) => t && !isWater(t) && height(t) === 1)) {
+          return Array.from({ length: a + b + 1 }, (_, j) => [x + (j - a) * dx, y + (j - a) * dy] as [number, number]);
+        }
+      }
+      return null;
+    };
+    for (const k of order) {
+      const sp = span(k);
+      if (sp) { lay(sp); break; }
     }
   }
-
-  // the flat patches and a path street with the notice board in the middle
-  for (const p of is.plots) for (let y = p.y; y < p.y + S; y++) for (let x = p.x; x < p.x + S; x++) at(is, x, y)!.b = ['grass'];
-  for (let y = y0 + S; y < y0 + S + rowGap; y++) for (let x = x0; x < x0 + rowW; x++) at(is, x, y)!.b = ['grass'];
-  const cx = Math.floor(c), cy = y0 + S + Math.floor(rowGap / 2);
-  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) at(is, x, y)!.b = ['path'];
-  at(is, cx, cy)!.i = 'board';
-
-  // trees and white flowers on grass outside the plots and the street
-  for (const [x, y] of landTiles()) {
-    const t = at(is, x, y)!;
-    if (isWater(t) || t.i) continue;
-    const roll = r();
-    if (roll < 0.07) t.i = 'tree';
-    else if (roll < 0.11) t.i = 'flower';
+  // land there is no way to yet, swimming included, gets the shortest straight bridge from land there is a way to
+  for (;;) {
+    const seen = flood(is, [bx, by]);
+    if (!land.some((on, i) => on && seen[i] < 0)) break;
+    let span: [number, number][] | null = null;
+    for (let i = 0; i < N; i++) {
+      if (seen[i] < 0 || !land[i] || h[i] !== 1 || is.tiles[i].b[0] === 'bridge') continue;
+      for (const [dx, dy] of DIRS) {
+        const run: [number, number][] = [];
+        let x = i % w + dx, y = ((i / w) | 0) + dy;
+        while (run.length <= BRIDGE_MAX && inGrid(x, y) && isWater(at(is, x, y)!)) { run.push([x, y]); x += dx; y += dy; }
+        if (run.length && (!span || run.length < span.length) && inGrid(x, y) && land[idx(x, y)] && seen[idx(x, y)] < 0 && h[idx(x, y)] === 1) span = run;
+      }
+    }
+    if (!span) return null;
+    lay(span);
   }
+
+  // footpaths from the edge of the green to each home, laid into the grass and sand on the way
+  for (const f of homes) {
+    for (const [x, y] of findPath(is, [bx, by], [f.x + 2, f.y + 2]) ?? []) {
+      const t = at(is, x, y)!;
+      if (!held[idx(x, y)] && !isWater(t) && (top(t) === 'grass' || top(t) === 'sand')) t.b.push('path');
+    }
+  }
+  for (let y = by - 1; y <= by + 1; y++) for (let x = bx - 1; x <= bx + 1; x++) if (top(at(is, x, y)!) !== 'path') at(is, x, y)!.b.push('path');
+  at(is, bx, by)!.i = 'board';
+
+  // the little islands: sand round grass, a tree, and a chest in the middle
+  for (const [ix, iy] of isles) {
+    for (let y = iy - ISLET; y <= iy + ISLET; y++) for (let x = ix - ISLET; x <= ix + ISLET; x++) {
+      const d = Math.hypot(x - ix, y - iy);
+      if (d <= ISLET + 0.3) at(is, x, y)!.b = [d > ISLET - 0.8 ? 'sand' : 'grass'];
+    }
+    at(is, ix, iy)!.i = 'chest';
+    const [tx, ty] = pick([[ix - 1, iy], [ix + 1, iy], [ix, iy - 1], [ix, iy + 1]]);
+    at(is, tx, ty)!.i = 'tree';
+  }
+
+  // woods and meadows where the noise says so, a few of each elsewhere, rocks on stone, reeds by fresh water
+  const wood = noise(r, w, 6), meadow = noise(r, w, 5);
+  const byFresh = (x: number, y: number) => DIRS.some(([dx, dy]) => !!fresh[idx(x + dx, y + dy)] && isWater(at(is, x + dx, y + dy)!));
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+    const t = at(is, x, y)!;
+    if (!land[idx(x, y)] || isWater(t) || t.i || held[idx(x, y)] || t.b[0] === 'bridge' || top(t) === 'path') continue;
+    const ground = top(t), roll = r();
+    if (ground === 'stone') { if (roll < 0.22) t.i = 'rock'; continue; }
+    if (ground === 'sand') { if (roll < 0.02) t.i = 'rock'; continue; }
+    if (byFresh(x, y)) { if (roll < 0.35) t.i = 'reeds'; continue; }
+    // the chance of each, one after the other: a roll below the first gives a tree, below the next a bush, and so on
+    const chances: [string, number][] = [
+      ['tree', wood(x, y) > 0.62 ? 0.32 : 0.04], ['bush', wood(x, y) > 0.52 ? 0.08 : 0.005],
+      ['flower', meadow(x, y) > 0.63 ? 0.28 : 0.04], ['rock', height(t) >= 3 ? 0.04 : 0.003],
+    ];
+    let sum = 0;
+    for (const [thing, p] of chances) if (roll < (sum += p)) { t.i = thing; break; }
+  }
+  // no wood shuts anyone out: what stands on the way to a home, a hilltop or a bridge is cleared
+  const free = flood(is, [bx, by], true);
+  for (const [x, y] of [...[...homes, ...tops].map((f) => [f.x + 2, f.y + 2]), ...bridges]) {
+    for (let i = free[idx(x, y)]; i >= 0 && i !== idx(bx, by); i = free[i]) {
+      const t = is.tiles[i];
+      if (t.i && !item(t.i)?.walk) delete t.i;
+    }
+  }
+  // and the little islands stay out of reach
+  const seen = flood(is, [bx, by]);
+  for (const [ix, iy] of isles) for (let y = iy - ISLET; y <= iy + ISLET; y++) for (let x = ix - ISLET; x <= ix + ISLET; x++) if (seen[idx(x, y)] >= 0) return null;
   return is;
 }
 

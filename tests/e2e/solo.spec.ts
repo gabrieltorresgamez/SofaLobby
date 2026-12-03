@@ -40,25 +40,35 @@ test.describe('step 0 and 1: the page and a solo island', () => {
     await page.keyboard.press(key);
     await expect.poll(async () => { const m = await me(page); return Math.abs(m.x - before.x) + Math.abs(m.y - before.y); }).toBe(1);
     await settle(page);
-    // water is not walkable: the tile shows a crossed outline and the character stays put
-    const water = await page.evaluate(() => {
+    // water on screen: deep (no land within two tiles) or shallow (by the shore), with nothing in front hiding it
+    const water = (deep: boolean) => page.evaluate((deep) => {
       const h = (window as any).__sofa;
       const is = h.S.island;
       const m = h.me();
-      for (let r = 1; r < 20; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const wet = (x: number, y: number) => { const f = is.tiles[y * is.w + x]; return !f || !f.b.length; };
+      for (let r = 1; r < 30; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
         const x = m.x + dx, y = m.y + dy;
-        const t = is.tiles[y * is.w + x];
         const s = h.tile(x, y);
-        const open = [[1, 0], [0, 1], [1, 1]].every(([a, b]) => { const f = is.tiles[(y + b) * is.w + x + a]; return !f || !f.b.length; });
-        if (t && !t.b.length && open && s.x > 100 && s.x < innerWidth - 100 && s.y > 150 && s.y < innerHeight - 150) return [x, y];
+        let land = false;
+        for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) land ||= !wet(x + a, y + b);
+        const open = [[1, 0], [0, 1], [1, 1]].every(([a, b]) => wet(x + a, y + b));
+        if (x >= 0 && y >= 0 && x < is.w && y < is.w && wet(x, y) && land !== deep && open && s.x > 100 && s.x < innerWidth - 100 && s.y > 150 && s.y < innerHeight - 150) return [x, y];
       }
       return null;
-    });
-    if (water) {
+    }, deep);
+    // the open sea is too deep to swim: the tile shows a crossed outline and the character stays put
+    const deep = await water(true);
+    if (deep) {
       const at = await me(page);
-      await tapTile(page, water[0], water[1]);
-      await expect.poll(() => page.evaluate(() => (window as any).__sofa.S.crossed?.x)).toBe(water[0]);
+      await tapTile(page, deep[0], deep[1]);
+      await expect.poll(() => page.evaluate(() => (window as any).__sofa.S.crossed?.x)).toBe(deep[0]);
       expect(await me(page)).toMatchObject({ x: at.x, y: at.y });
+    }
+    // by the shore, the character swims
+    const shallow = await water(false);
+    if (shallow) {
+      await tapTile(page, shallow[0], shallow[1]);
+      await expect.poll(() => me(page)).toMatchObject({ x: shallow[0], y: shallow[1] });
     }
     expect(p.errors).toEqual([]);
     await p.close();
