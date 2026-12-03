@@ -20,6 +20,7 @@
   <meta property="og:image:alt" content="A small island by the sea with a wooden house, trees and a fenced flower garden. Three players chat, two of them on a red sofa.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/fonts/pixelify-sans-700-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./main.ts"></script>
 </head>
@@ -28,14 +29,15 @@
 
   <section id="character" class="screen" hidden aria-labelledby="char-title">
     <form class="panel" id="char-form" novalidate>
-      <p class="intro"><strong>Sofa Lobby</strong> is a little island you build and chat on with friends, right in the browser. First, make your character.</p>
-      <h1 id="char-title">Your character</h1>
+      <p class="logo"><canvas class="logo-sofa" width="40" height="40" aria-hidden="true"></canvas>Sofa Lobby</p>
       <canvas id="char-preview" width="96" height="112" aria-hidden="true"></canvas>
+      <h1 id="char-title">Your character</h1>
+      <p class="intro"><strong>Sofa Lobby</strong> is a little island you build and chat on with friends, right in the browser. First, make your character.</p>
       <label class="field">Name <input id="char-name" maxlength="16" required autocomplete="nickname" spellcheck="false"></label>
       <p class="error" id="char-error" hidden>Pick a name.</p>
       <fieldset><legend>Skin tone</legend><div class="swatches" id="skins"></div></fieldset>
       <fieldset><legend>Colour</legend><div class="swatches" id="colours"></div></fieldset>
-      <fieldset><legend>Hat</legend><div class="choices" id="hats"></div></fieldset>
+      <fieldset><legend>Hat</legend><div class="choices hats" id="hats"></div></fieldset>
       <label class="field">Motto <span class="hint">Shown when someone taps you</span><input id="char-motto" maxlength="40" autocomplete="off"></label>
       <button class="main" type="submit">Done</button>
       <p class="fine"><a href="/privacy/" target="_blank">Privacy notice<span class="visually-hidden"> (opens in a new tab)</span></a></p>
@@ -44,7 +46,7 @@
 
   <section id="start" class="screen" hidden aria-labelledby="logo">
     <div class="panel">
-      <h1 class="logo" id="logo">Sofa Lobby</h1>
+      <h1 class="logo" id="logo"><canvas class="logo-sofa" width="40" height="40" aria-hidden="true"></canvas>Sofa Lobby</h1>
       <p class="intro">Build a little island with friends: houses, gardens, chat and sofas to sit on together.</p>
       <div class="me-row">
         <canvas id="start-me" width="44" height="52" aria-hidden="true"></canvas>
@@ -72,7 +74,7 @@
 
   <div id="hud" hidden>
     <header class="top">
-      <h1 id="island-title"><span id="island-name-label"></span><span id="star" hidden aria-label="Star: every request done">★</span><span id="weather-chip" hidden></span></h1>
+      <h1 id="island-title"><span id="island-name-label"></span><span id="star" hidden role="img" aria-label="Star: every request done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z" /></svg></span><span id="weather-chip" hidden></span></h1>
       <button id="menu-btn" aria-haspopup="dialog">Menu</button>
     </header>
     <nav class="side left" aria-label="Tools">
@@ -91,7 +93,7 @@
     <section id="chat" hidden aria-label="Chat">
       <ol id="log" aria-live="polite" aria-label="Chat log"></ol>
       <form id="chat-form">
-        <div id="whisper-chip" hidden><span id="whisper-name"></span><button type="button" id="whisper-off" aria-label="Stop whispering">×</button></div>
+        <div id="whisper-chip" hidden><span id="whisper-name"></span><button type="button" id="whisper-off" aria-label="Stop whispering"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>
         <select id="chat-mode" aria-label="Who hears it">
           <option value="say">Say</option>
           <option value="shout">Shout</option>
@@ -114,7 +116,7 @@
   </div>
 
   <dialog id="menu" aria-labelledby="menu-title">
-    <div class="dialog-head"><h2 id="menu-title">Menu</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
+    <div class="dialog-head"><h2 id="menu-title">Menu</h2><button type="button" class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>
     <h3>Players</h3>
     <ul id="player-list" class="rows"></ul>
     <fieldset id="room-door" hidden>
@@ -135,29 +137,39 @@
     </section>
     <fieldset id="sound">
       <legend>Sound</legend>
-      <label class="check"><input type="checkbox" id="sound-effects"> Sound effects</label>
-      <label class="check"><input type="checkbox" id="sound-music"> Music</label>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="sound-effects"> Sound effects</label>
+        <label class="check"><input type="checkbox" id="sound-music"> Music</label>
+      </div>
     </fieldset>
-    <div class="stack">
-      <button type="button" id="copy-link">Copy the island link</button>
-      <button type="button" id="relink" class="host-only">Replace the island link</button>
-      <button type="button" id="save" class="main host-only">Save the island</button>
-      <button type="button" id="delete-autosave" class="ink host-only">Delete the autosave</button>
-      <button type="button" id="menu-char">Edit character</button>
-      <button type="button" id="leave" class="ink">Leave the island</button>
-    </div>
+    <section aria-labelledby="island-actions">
+      <h3 id="island-actions">The island</h3>
+      <div class="stack">
+        <button type="button" id="save" class="main host-only">Save the island</button>
+        <button type="button" id="copy-link">Copy the island link</button>
+        <button type="button" id="relink" class="host-only">Replace the island link</button>
+        <button type="button" id="delete-autosave" class="ink host-only">Delete the autosave</button>
+      </div>
+    </section>
+    <section aria-labelledby="you-actions">
+      <h3 id="you-actions">You</h3>
+      <div class="pair">
+        <button type="button" id="menu-char">Edit character</button>
+        <button type="button" id="leave" class="ink">Leave the island</button>
+      </div>
+    </section>
     <p class="fine"><a href="/privacy/" target="_blank">Privacy notice<span class="visually-hidden"> (opens in a new tab)</span></a></p>
   </dialog>
 
   <dialog id="board" aria-labelledby="board-title">
-    <div class="dialog-head"><h2 id="board-title">Notice board</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
+    <div class="dialog-head"><h2 id="board-title">Notice board</h2><button type="button" class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>
     <ul id="requests" class="rows"></ul>
     <p id="requests-done" hidden>All requests are done.</p>
     <div id="adopt"></div>
   </dialog>
 
   <dialog id="card" aria-labelledby="card-name">
-    <div class="dialog-head"><h2 id="card-name"></h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
+    <div class="dialog-head"><h2 id="card-name"></h2><button type="button" class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>
     <p id="card-motto"></p>
     <div class="stack" id="card-actions"></div>
   </dialog>

@@ -223,7 +223,8 @@ Other protections:
 - The host's save file holds every room, so the host could read from the file what is built in a locked room. The host still cannot go in, or see who is where inside. This is accepted: the save must keep rooms, and it stays with the host.
 - Chat is never written anywhere: not to a file, not to a save and not to the server's log.
 - The server's log holds no names, mottos or IP addresses. It records only events such as "island created" and "message rejected".
-- The game page loads nothing from other websites: no fonts, no scripts and no usage tracking.
+- The game page loads nothing from other websites: no fonts, no scripts and no usage tracking. Its one font file comes from this server.
+- The page's content security policy enforces Trusted Types: no page code writes HTML from strings, so any such attempt is refused. The page also opens no window that could reach back to it (Cross-Origin-Opener-Policy).
 - A save file holds names, mottos, plots and key fingerprints, and no chat. It stays with the host.
 - The game does not record who placed or removed a block.
 - Island codes are long and random, so they cannot be guessed. The host can replace the island link, which makes the old one stop working.
@@ -329,7 +330,8 @@ Colour rules:
 - Colour is never the only signal. Names always show over heads, and a tile where placing is not allowed shows a crossed outline instead of a red tint.
 - A selected tile or focused control shows a double ring: ink outside, white inside. This stays visible on every colour.
 - The coral main button appears at most once per screen. Kick, ban and delete use an ink button with a confirm step.
-- Reading text uses the device's own interface font. Chat is at least 16 px and name labels at least 14 px. A pixel font is only for the logo.
+- Reading text uses the device's own interface font. Chat is at least 16 px and name labels at least 14 px. A pixel font is only for the logo: Pixelify Sans Bold, served from this server with its licence, next to a sofa drawn like the game's own.
+- The start and character screens show a made-up island behind their panel, drawn like the real one and drifting slowly (still with reduced motion), so the first screen already looks like the game.
 - There is one daytime palette in the first version.
 
 Colours for later versions are fixed now, so later features need no new colour decisions. Contrast is against the ink colour unless stated.

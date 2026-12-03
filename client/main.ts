@@ -1,6 +1,6 @@
 import { ASKS, COLOURS, HATS, item, label as thingLabel, LIMITS, PET_COLOURS, PETS, placeables, REQUESTS, SIZES, SKIN_TONES, WISHES, type Size } from '../shared/content.ts';
 import {
-  at, canBuildAt, findPath, gridOf, height, placeDeny, plotAt, removeDeny, type DoorMode, type Island, type Pet, type Plot, type Tile,
+  at, canBuildAt, findPath, generate, gridOf, height, placeDeny, plotAt, removeDeny, type DoorMode, type Island, type Pet, type Plot, type Tile,
 } from '../shared/island.ts';
 import { CODE_RE, type Char, type ClientMsg, type PlayerView, type ServerMsg, type Villager } from '../shared/protocol.ts';
 import { advance, besideTile, drawIcon, newRP, Renderer, snapRP, walkTo, type Anim, type RP, type XY } from './render.ts';
@@ -159,6 +159,7 @@ function show(screen: 'start' | 'character' | 'hud' | null) {
   for (const id of ['start', 'character']) $(id).hidden = screen !== id;
   $('hud').hidden = screen !== 'hud' && !(screen === 'character' && S.island);
   if (screen === 'start') renderStart();
+  for (const c of document.querySelectorAll<HTMLCanvasElement>('.logo-sofa')) if (c.offsetParent) drawIcon(c, 'sofa');
 }
 
 const STATES: Record<string, string> = {
@@ -193,6 +194,12 @@ function toast(text: string) {
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => t.classList.remove('show'), 2600);
 }
+// a toast waits while the tab is hidden, so a gift or a wish is not missed
+document.addEventListener('visibilitychange', () => {
+  if (!$('toast').classList.contains('show')) return;
+  clearTimeout(toastTimer);
+  if (!document.hidden) toastTimer = window.setTimeout(() => $('toast').classList.remove('show'), 2600);
+});
 
 function backToStart() {
   S.closing = true;
@@ -782,7 +789,9 @@ function zoom(d: number) {
   S.zoom = z;
 }
 
+let drawerTimer = 0;
 function openDrawer() {
+  clearTimeout(drawerTimer); // opened again while closing: the open wins
   $('drawer').classList.remove('leaving');
   $('drawer').hidden = false;
   $('more-btn').setAttribute('aria-expanded', 'true');
@@ -793,8 +802,7 @@ function closeDrawer() {
   if (d.hidden || d.classList.contains('leaving')) return;
   $('more-btn').setAttribute('aria-expanded', 'false');
   d.classList.add('leaving');
-  // opened again while closing: the open wins
-  setTimeout(() => { if (d.classList.contains('leaving')) { d.hidden = true; d.classList.remove('leaving'); } }, 250);
+  drawerTimer = window.setTimeout(() => { d.hidden = true; d.classList.remove('leaving'); }, 200);
 }
 $('more-btn').onclick = () => ($('drawer').hidden || $('drawer').classList.contains('leaving') ? openDrawer() : closeDrawer());
 
@@ -1412,10 +1420,35 @@ function useNearby(m: RP) {
 
 // ---------- the frame loop ----------
 
+/** The start screens show a made-up island behind the panel, drawn as the real one is, drifting slowly. */
+let backdrop: Island | null = null;
+let backdropShown = false; // the terrain cache holds the made-up island, so the real one must redraw
+function drawBackdrop(now: number, reduced: boolean) {
+  backdrop ??= generate(5, 'small', '', '0'.repeat(32));
+  if (!backdropShown) R.dirty = true;
+  backdropShown = true;
+  R.tw = R.W >= 900 ? 48 : 36;
+  const t = reduced ? 0 : now / 40000; // one slow loop round the island in about four minutes
+  const c = (backdrop.w - 1) / 2;
+  R.cam = { x: c + Math.cos(t) * 5, y: c + Math.sin(t) * 5 };
+  R.draw({
+    island: backdrop, inside: false, enterT0: -1e9, players: [], me: undefined, now, reduced, ring: null, crossed: null, anims: [],
+    claim: null, burst: null, hearts: null, joinT0: -1e9, pets: new Map(), night: isNight(), weather: null,
+  });
+}
+
 function frame() {
   requestAnimationFrame(frame);
   const is = S.island;
-  if (!is || $('hud').hidden && $('character').hidden) return;
+  if (!is) {
+    if (!$('start').hidden || !$('character').hidden) drawBackdrop(performance.now(), reducedMotion.matches);
+    return;
+  }
+  if (backdropShown) {
+    backdropShown = false;
+    R.dirty = true;
+  }
+  if ($('hud').hidden && $('character').hidden) return;
   const now = performance.now();
   const reduced = reducedMotion.matches;
   const g = grid();

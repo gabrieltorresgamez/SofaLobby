@@ -59,7 +59,7 @@ test.describe('motion', () => {
       await tapTile(page, bx, by);
       await expect.poll(() => tileAt(page, bx, by)).toEqual({ b: ['grass', 'wood'] });
       await page.getByRole('button', { name: 'More' }).click();
-      const drawer = await page.locator('#drawer').evaluate((e) => getComputedStyle(e).animationName);
+      const drawer = await page.locator('#drawer').evaluate((e) => getComputedStyle(e).transitionProperty);
       const result = {
         motions: await page.evaluate(() => (window as any).__sofa.R.motions as string[]),
         hops: await page.evaluate(() => (window as any).__hops as number),
@@ -73,13 +73,13 @@ test.describe('motion', () => {
     expect(normal.motions).toEqual(expect.arrayContaining(['join-ripple', 'place-drop']));
     expect(normal.hops).toBeGreaterThan(0);
     expect(normal.still).toBe(false);
-    expect(normal.drawer).toBe('drawer-in');
+    expect(normal.drawer).toBe('transform');
     const reduced = await run(true);
     expect(reduced.motions).toEqual(expect.arrayContaining(['join-fade', 'place-fade']));
     expect(reduced.motions).not.toContain('join-ripple');
     expect(reduced.motions).not.toContain('place-drop');
     expect(reduced.hops).toBe(0);
     expect(reduced.still).toBe(true); // water, trees and grass stand still
-    expect(reduced.drawer).toBe('fade-in');
+    expect(reduced.drawer).toBe('opacity');
   });
 });
