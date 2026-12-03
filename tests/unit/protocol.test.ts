@@ -9,12 +9,16 @@ describe('message checks', () => {
     expect(parse(JSON.stringify({ type: 'walk', x: 3, y: 4 }))).toEqual({ type: 'walk', x: 3, y: 4 });
     expect(parse(JSON.stringify({ type: 'create', key, char, name: 'Isle', size: 'small' }))?.type).toBe('create');
     expect(parse(JSON.stringify({ type: 'chat', text: 'hey', mode: 'whisper', to: '0a1b2c3d' }))).toMatchObject({ to: '0a1b2c3d' });
+    // a block's level is optional
+    expect(parse(JSON.stringify({ type: 'place', x: 1, y: 2, thing: 'roof', z: 3 }))).toEqual({ type: 'place', x: 1, y: 2, thing: 'roof', z: 3 });
+    expect(parse(JSON.stringify({ type: 'remove', x: 1, y: 2 }))).toEqual({ type: 'remove', x: 1, y: 2 });
   });
 
   it('drops junk, unknown types and wrong fields', () => {
     for (const raw of [
       'not json', '[]', 'null', '{}', '{"type":"fly"}', '{"type":"__proto__"}', '{"type":"walk","x":"1","y":2}',
       '{"type":"walk","x":1.5,"y":2}', '{"type":"walk","x":-1,"y":2}', '{"type":"chat","text":"","mode":"say"}',
+      '{"type":"place","x":1,"y":2,"thing":"roof","z":256}', '{"type":"remove","x":1,"y":2,"z":"3"}', '{"type":"remove","x":1,"y":2,"z":null}',
       '{"type":"chat","text":"hi","mode":"yell"}', '{"type":"chat","text":"hi","mode":"whisper"}',
       JSON.stringify({ type: 'join', key: 'short', char, code: 'x'.repeat(22) }),
       JSON.stringify({ type: 'join', key, char: { ...char, colour: 'red' }, code: 'x'.repeat(22) }),

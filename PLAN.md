@@ -48,7 +48,7 @@ Decisions already made by this list:
 The world is a block grid of flat-shaded blocks with a dark ink outline, seen from an angled view that turns in quarter turns on the island. Rooms are always seen from the front.
 
 - The island is one shared outdoor world. The host picks its size when creating it.
-- A new island is generated from a random seed: a rounded landmass with a beach, one or two hills, a pond, some trees and flowers, six plot sites and a notice board in the middle.
+- A new island is generated from a random seed: a rounded landmass with a beach, one or two hills, a pond, some trees and flowers, six flat, empty patches that are good spots for homes, and a notice board in the middle.
 - Each player's home is a plot on the island, and each plot has one room behind a house door. The first version had no rooms. They were the first feature after 1.0 (see Rooms).
 - The look uses dark outlines and a small colour palette. All designs are original.
 
@@ -62,10 +62,18 @@ The player numbers are a suggestion shown when creating the island, not a limit.
 
 How the world is built:
 
-- The world is made of columns, not free 3D. Each tile is a stack of up to 6 blocks with at most one item on top. Caves and overhangs are not possible.
+- The world is made of columns, not free 3D. Each tile is a stack of up to 256 levels with at most one item, and a stack can have gaps: a block can hang in the air, so roofs, porches, lintels over doors and arches are possible. Up a tall build the view climbs along with the character, and a character behind a tower shows through it.
+- A block in the air must hold on to another block: beside it at the same level, or directly above or below it. Taking a block out of the middle of a stack leaves a gap; taking the top one also clears any gap under it.
+- A gap splits a stack into parts, and a tap works on the part it hits, as a tap on a stack always did: Build puts a block on that part, Remove takes that part's top block, so tapping the same spot again builds a tower or takes it down. Only a tap on a block's side where the spot beside it is in the air builds there instead; a box drawn in the air shows it first. The keyboard cursor reaches any level, a block in the middle of a stack included.
+- People and things stand on the ground part of a column, the blocks from the bottom up to the first gap. They walk under an overhang, not on top of it. A tile needs two blocks of room under an overhang to walk on, a thing needs two, and a tree three. Things stand on the ground only, never on top of an overhang.
+- An overhang over someone is drawn in front of them, and turns see-through when it covers the player's own character, like a tower in front of them.
+- A path built on grass or sand is laid into it, flush with the ground, so it is not a step. A carpet lies in a room floor the same way. The ground stays under it: taking the path or carpet up brings it back. Nothing is built on a laid path or carpet until it is taken up. On any other block they are blocks like the rest.
+- The sea's waves go on past the grid to the edge of the view, so the island never sits on a plain blue square.
+- A bridge is a plank deck on four posts, a little above the land, with the water showing under it. Where it meets the shore it is lower, so a bridge of three or more arches gently. Characters walk on the deck.
 - Blocks stack: grass, sand, stone, path, wood and roof. A house is built by stacking wood and roof blocks. Rooms added a room wall and a floor block.
-- Water is the lowest level. In the first version it could not be placed or removed. Now the Water entry in the build bar turns a tile with one block and no item into water, and any block built on water fills it. Only a bridge goes on water at the edge: the outer ring of the grid stays sea, so the island cannot grow to the border. Rooms have no water. Undo works both ways.
-- Items stand on top of a stack: tree, flower, sofa, bench, table, fence, lantern and door, plus the game parts and rare items in Goals and play. A sofa is roof coral and seats one player per tile, and sofas placed side by side join into one long sofa. A door only goes in a wall: between two wood, stone or room wall blocks at its own height.
+- Grass, sand, floor and marble are ground. Ground placed on a tile's ground takes its place in one tap: sand turns grass into sand, marble turns a room floor into marble. A tile's bottom block is its ground whatever it is made of, so the path around the notice board can be painted too, and so can a grass or sand block on top of a hill. On its own kind ground stacks, so hills still build up. Other blocks, stone included, always stack. Painting adds no height, so it works on a stack that is full. Undo paints the old ground back. A carpet lies in marble as it does in a floor.
+- Water is the lowest level. In the first version it could not be placed or removed. Now the Water entry in the build bar turns a tile with one block and no item into water, and any block built on water fills it. Changing the ground does not need water: ground is painted over ground. Only a bridge goes on water at the edge: the outer ring of the grid stays sea, so the island cannot grow to the border. Rooms have no water. Undo works both ways.
+- Items stand on top of a stack: tree, flower, sofa, bench, table, fence, lantern and door, plus the game parts and rare items in Goals and play. A sofa is roof coral and seats one player per tile, and sofas placed side by side join into one long sofa. Fences join the fences and gates next to them: in a line either way, around a corner, or where lines meet. A door only goes in a wall: between two wood, stone or room wall blocks at its own height.
 - A character can step one level up or down. Water and items block the way, except flowers and bridges.
 - Each block type has one base colour. Its top, left and right sides are lighter and darker shades of it.
 - On phones the game starts zoomed in, so tiles are large enough to tap, and the player pans around.
@@ -85,16 +93,18 @@ Each player makes a simple blocky character. Chat shows in speech bubbles over h
 
 ## Homes and pets
 
-Every player claims one plot on the island as their home, and pets live there.
+Every player makes one plot on the island their home, and pets live there.
 
-- Every island has six plot sites, each 6 by 6 tiles of flat land. A player claims a free site by tapping it.
+- A plot is 6 by 6 tiles. A player without a home makes one on any flat, empty grass: no water, hills, sand, trees, flowers or building, and no part of another plot. Standing on such land shows the square in the plot's lighter green, as near the player's middle as the land allows, with "Make your home here". The one who makes it is the owner.
+- There are no free plots: a plot is there only while someone owns it. An island holds up to six plots. A new island has six flat, empty patches around the notice board, which make good first homes.
+- The owner can give the plot up from the menu, and the host can free any plot. Either way the square is no plot any more: what was built on it stays as shared land that anyone can change, its room is emptied, and rare items go back into the owner's bag.
 - The plot's ground is drawn in a lighter green with a thin dashed line around it, so everyone sees where it is. A plot has no fence.
 - Only the owner and friends they allow can build on a plot. The owner builds their house there from normal blocks and decorates with items.
 - Everyone can walk onto a plot and see it, like a garden in a village.
 - A pet is adopted at the notice board once its request is done. The owner picks a dog, a cat or a bunny, in one of the six character colours or white. It follows its owner around.
 - Now and then a pet wishes for something: a flower, a rest on a sofa or bench, a walk on the beach, a wave or a dance. The wish shows in a thought bubble over the pet and as a message to the owner. When the owner does it, hearts rise and the pet waits two minutes before the next wish. Wishes are of the moment and are not saved.
 - When an owner is not on the island, their plot stays protected and their pet sleeps on it.
-- The host can free a plot, for example when its owner no longer plays.
+- The host cannot build on someone's plot. The host can free it, or hand it to a player who has no home, the host included, for example when its owner lost their key or no longer plays.
 - A house on a plot can have a working door into the plot's room (see Rooms).
 
 ## Rooms
@@ -106,7 +116,7 @@ Every plot has one room, a separate view in the spirit of a Habbo room. Only the
 - The owner picks the door in the menu: open (anyone comes in), doorbell (the default) or locked.
 - With the doorbell, a visitor rings and everyone inside sees "Let Mika in" and "Not now". Anyone inside can open. With nobody inside, the visitor is told that nobody is home.
 - The owner and friends with building rights always get in, even when the door is locked. The host has no key: a locked door stops the host too.
-- The owner can send a visitor out of the room. When the host frees a plot, everyone in its room is sent out and its door goes back to the doorbell.
+- The owner can send a visitor out of the room. When a plot is freed, everyone in its room is sent out, and the room is emptied with its door back on the doorbell.
 - Chat said in a room reaches only the players in it. Shouts and whispers reach everyone, as on the island.
 - A room is private: only the players inside get its contents, its changes and where everyone in it stands. The others see a player go through a door and nothing more.
 - Coming in, the view fits the room to the screen, and the island's zoom comes back on leaving.
@@ -118,10 +128,10 @@ There are four roles, and each one adds to the role above it.
 
 | Role | Can do, on top of the role above |
 | --- | --- |
-| Visitor (everyone) | Walk, sit, chat and use actions. Build and remove on shared land. Claim one plot, adopt pets and help with requests. Mute another player for themselves. |
+| Visitor (everyone) | Walk, sit, chat and use actions. Build and remove on shared land. Make one plot their home, adopt pets and help with requests. Mute another player for themselves. |
 | Friend with building rights | Place and remove things on that one plot and in its room. Go into its room even when the door is locked. |
-| Plot owner | Build on their plot, and grant or remove building rights for it. Open, ring-only or lock their room's door, and send visitors out of the room. |
-| Host | Save and load the island. Kick or ban players. Switch building off for a player, free a plot and replace the island link. |
+| Plot owner | Build on their plot, and grant or remove building rights for it. Open, ring-only or lock their room's door, and send visitors out of the room. Give the plot up. |
+| Host | Save and load the island. Kick or ban players. Switch building off for a player, free a plot or hand it to a player without a home, and replace the island link. No building rights on anyone's plot. |
 
 Everyone can build and remove on shared land, so friends can fix and improve each other's work. The game does not record who placed a block. A ban lasts while the island runs and is tied to the player key. The host's powers stop at room doors: the host cannot open a locked room.
 
@@ -129,17 +139,29 @@ Everyone can build and remove on shared land, so friends can fix and improve eac
 
 A notice board in the middle of the island shows gentle requests, and finishing them unlocks new things for everyone.
 
-| Request in the first version | Reward for the island |
-| --- | --- |
-| Plant 5 flowers | Pink and yellow flowers |
-| Lay 10 path blocks | The fence item |
-| Build a bridge of 3 blocks | The table item |
-| Plant 3 trees on shared land | The pet can be adopted |
-| Two players sit on a sofa together | A star next to the island's name |
+Requests come in strands. Each strand starts small, and its next request shows, and counts, only once the one before it is done. The first version had the five requests marked with a star, all open at once.
 
-- All requests are open at once, and everyone's building counts towards them. The server keeps the count.
-- The two-player request only shows when at least two players are on the island.
-- Everything else is available from the start: all blocks, the tree, the white flower, the sofa and the bench.
+| Strand | Request | Reward for the island |
+| --- | --- | --- |
+| The garden | Plant 5 flowers ★ | Pink and yellow flowers |
+| | Lay 10 path blocks ★ | The fence item |
+| | Plant 3 trees on shared land ★ | The pet can be adopted |
+| | Plant 20 flowers | Purple flowers and the hedge block |
+| | Put up 5 lanterns on shared land | A golden lantern for everyone on the island |
+| The water | Build a bridge of 3 blocks ★ | The table item |
+| | Dig a pond of 8 water tiles | The brick block |
+| A home and its room | Make a home on flat, empty grass | The carpet block |
+| | Put a door in a wall | The armchair |
+| | Put 2 armchairs in a room | A golden sofa for everyone on the island |
+| | Put up 3 lanterns in rooms | A golden tree for everyone on the island |
+| Together | Two players sit on a sofa together ★ | A star next to the island's name |
+| | Two players dance at the same time, within hearing | The marble block |
+| | Visit a room with a friend (comes after the first home) | A golden bench for everyone on the island |
+
+- Everyone's building counts towards the requests. The server keeps the count.
+- A request for two players only shows when at least two players are on the island. When nothing is open but requests are left, the board says that more show up as these are done, or that the next ones need more players.
+- A golden reward goes into the bag of every player on the island at that moment.
+- Everything else is available from the start: the first version's blocks, the tree, the white flower, the sofa and the bench.
 - Villagers visit now and then: white with a coral scarf, they wander shared land and show their own ask on the board, such as "Put up 2 lanterns". When it is done, every player on the island gets a random rare item and the villager leaves. The next one comes five minutes later.
 - Rare items are golden versions of the tree, sofa, bench and lantern, with a white sparkle. Each player keeps theirs in a bag, which the save holds by key fingerprint. They are built only on the player's own plot or in their own room, and go back into the owner's bag when taken off, or when the host frees the plot.
 - Players trade rare items from the player card: give one, ask for one, or both. The offer goes only to that player, who accepts or turns it down. Everyone can see which rare items a player holds.
@@ -155,8 +177,8 @@ Every action works with touch, mouse and keyboard, and none needs a long press o
 | Sit | Tap a sofa or bench | Click a sofa or bench | F when next to it |
 | Go through a door | Tap the door | Click the door | F when next to it |
 | Switch walking and building | Tool buttons | Tool buttons | B |
-| Place a block | Tap a tile with the Build tool | Click a tile | Arrows move a tile cursor, Space places |
-| Remove a block | Tap it with the Remove tool | Right click, or the Remove tool | Delete on the tile cursor |
+| Place a block | Tap a stack to build on it. Tap a block's side where the spot beside it is in the air to build there | Click a stack, or a block's side | Arrows move a tile cursor, Page Up and Page Down raise and lower it, Space places |
+| Remove a block | Tap a stack with the Remove tool: its top block comes off | Right click, or the Remove tool | Delete takes the block just under the tile cursor |
 | Undo own last action | Undo button | Undo button | Ctrl+Z |
 | Pick a block | Toolbar | Toolbar | Number keys |
 | Zoom | Plus and minus buttons, or pinch | Buttons, or wheel | Plus and minus keys |
@@ -193,7 +215,8 @@ Joining and saving:
 - Each device creates a secret player key on first start and keeps it. The save stores a fingerprint of that key per plot, so a player gets their plot back only with the matching key. The fingerprint is mixed with the island's own random id, so it is different on every island.
 - If a player loses their key (new phone, cleared browser), the host can hand the home back to them.
 - The save file carries a version number. The game refuses a file with a version it does not know, with a clear message. Blocks and items are stored by name, so a save still loads after new ones are added.
-- Version 2 added rooms. Version 3 turned the yes-or-no pet into a kind and a colour, and added bags of rare items. Older files go through one upgrade step per version before they are checked, so version 1 and 2 files still load: version 1 gets an empty room on every plot, and a version 2 pet becomes an orange dog.
+- Version 2 added rooms. Version 3 turned the yes-or-no pet into a kind and a colour, and added bags of rare items. Version 4 packs a run of the same block as name*count, so a tower 256 high stays a short line in the file. Version 5 allows "air", a gap in a column under an overhang, never at either end. Older files go through one upgrade step per version before they are checked, so version 1, 2, 3 and 4 files still load: version 1 gets an empty room on every plot, and a version 2 pet becomes an orange dog.
+- One message to the server holds at most 600 KB, and loading sends the whole save in one. A save bigger than that is refused on the device, with a message, before it is sent.
 
 ## Security
 
@@ -250,7 +273,7 @@ First version:
 - [x] Generated island in three sizes, with 7 blocks and 6 items
 - [x] Tap-to-walk, sitting and speech bubbles with a chat log
 - [x] Character with name, skin tone, colour, hat and motto
-- [x] Six plot sites, one plot per player, protected by the player key
+- [x] Six plot sites, one plot per player, protected by the player key. Later: homes on any flat, empty grass, which the owner can give up
 - [x] All four roles
 - [x] One pet type
 - [x] Notice board with five requests
@@ -323,7 +346,7 @@ Colour rules:
 - With these factors the darkest sides stay near 3:1 against the ink. The lowest are water at 2.7:1, stone at 2.8:1 and roof at 2.9:1.
 - The ink outline is never thinner than 1.5 screen pixels. When a tile is drawn smaller than 12 pixels wide, terrain loses its outline and only items and characters keep theirs.
 - Terrain colours have similar brightness (1.0:1 to 2.3:1 between neighbours), so every terrain also carries a pattern: wave ticks on water, dots on sand, brick lines on paths and speckles on stone. Grass stays plain apart from a few small tufts, and water sits just under the grass. A pond then looks filled, not like a pit, and the sea meets the beach as a low shore.
-- Plot ground is too close to grass to rely on colour, so a thin dashed ink line on the ground marks a plot's edge. This is a drawn line, not a fence.
+- Plot ground is too close to grass to rely on colour, so a thin dashed ink line on the ground marks a plot's edge. This is a drawn line, not a fence. It runs a little inside the plot, because on the tile edges it would disappear into the ink outlines of the grid.
 - Every skin tone passes 3:1 against the ink outline or against every ground colour. Tone 5 is the one that relies on the ground: 5.3:1 on grass, 7.9:1 on sand, 3.6:1 on stone and 6.9:1 on plot ground.
 - Heads are shaded more gently than blocks, with the side at 84% brightness. Face details are ink on skin tones 1 to 3 and cream on tones 4 and 5.
 - Flowers always have an ink outline. There is no red flower, because red on green is hard to tell apart for many colour-blind players and clashes with the roofs.
@@ -339,7 +362,7 @@ Colours for later versions are fixed now, so later features need no new colour d
 | Feature | Colour | Hex | Contrast |
 | --- | --- | --- | --- |
 | Rooms | Wall | `#fff3d6` | 12.9:1 |
-| Rooms | Floor | `#e8c48f` | 8.6:1 |
+| Rooms | Floor, also fences | `#e8c48f` | 8.6:1 |
 | Rooms | Door, with a cream knob | `#5a3a1c` | 1.4:1, and 3.7:1 or more against wood, stone and room walls |
 | Rooms | Furniture | Wood, the six character colours and white | Already in the palette |
 | Game parts | Body of gates, switches, teleporters and one-way tiles | `#7c89b0` | 4.1:1, with a cream symbol at 3.3:1 on it |
@@ -367,7 +390,7 @@ Night palette:
 - With this, every night top face stays at 3.5:1 or more against the ink. The lowest right sides are roof at 2.6:1, water and stone at 2.7:1 and wood at 2.9:1, about the same as by day.
 - Characters, pets, flowers, game parts, rare items, name labels and the interface keep their day colours at night, so they stand out.
 - Night follows each player's own clock, from 20:00 to 6:00, so friends in different time zones see their own evening. Nothing about the time is sent.
-- Lanterns light up at night with a soft glow, and wooden walls show lit windows in flower yellow.
+- Lanterns light up at night with a soft glow, and window blocks light up in flower yellow. By day their glass is water blue.
 - The roof's night top face is 3.49:1, which the test accepts as 3.5:1.
 
 Adding a colour after this:
@@ -382,14 +405,14 @@ Motion is small and quick for things players do all the time, and saved up for t
 | Moment | Why it moves | How often | Motion |
 | --- | --- | --- | --- |
 | Walking, joining, leaving | Shows where a character went, so nobody teleports | Constant | A plain two-frame hop per tile at 120 ms per tile, with no easing. A joining character drops in from 8 px above over 300 ms. A leaving one fades out over 200 ms |
-| Placing and removing a block | Confirms the tap was heard | Very often | A placed block drops 4 px and settles from 106% to 100% size in 120 ms. A removed block shrinks to 90% and fades in 100 ms |
+| Placing and removing a block | Confirms the tap was heard | Very often | A placed block drops 4 px and settles from 106% to 100% size in 120 ms. A removed block shrinks to 90% and fades in 100 ms. A path or carpet laid into the ground does the same with its flat face only, and without the drop. A bridge moves as its deck on posts |
 | Speech bubbles and typing | Makes new chat noticeable without a sound | Often | A bubble grows from 95% to 100% and fades in over 150 ms. Older bubbles slide up 200 ms. The typing bubble shows three dots that pulse in turn |
 | Chat log and name labels | Shows what is new without disturbing reading | Often | A new chat log line fades in and slides up 8 px in 150 ms. Older lines never move on their own. A name label fades in over 150 ms when its character appears, and glides to its new place in 150 ms when labels re-stack |
 | Buttons, drawer and messages | Feedback, and showing where a panel came from | Often to sometimes | A pressed button shrinks to 97% in 160 ms. The "More" drawer slides up from the bottom edge in 250 ms and leaves the same way. "Island saved" slides down from the top in 200 ms |
 | View changes | Avoids a sudden jump | Sometimes | The view glides back to the character in 250 ms. Zoom steps take 150 ms. A block that hides the character fades to see-through in 150 ms. Going through a door fades the new view in over 200 ms |
 | Water, trees and grass | Makes the island feel alive | Always, but slow | Water's wave ticks shift in a three-frame cycle, one frame every 800 ms. A tree's leaves lean 1 px to each side in a 3-second cycle. About one grass tile in eight has a small tuft that leans 1 px in a 4-second cycle. Each tree and tuft starts at a different point, so they never move in step |
 | Small signs of life | Cute, and shows who is present or idle | Always visible, but tiny | Characters blink every few seconds. The pet wags, hops once when its owner returns and sleeps with a floating "z". Wave is two arm swings in 600 ms, and dance is a side-to-side hop until the player walks |
-| Rare happy moments | Delight | Rare | A finished request sends a burst of small block-coloured squares from the notice board for 900 ms, and the reward pops out of it. Claiming a plot draws the dashed line around it in 600 ms. On joining, the island's tiles rise in a ripple from the middle within 500 ms. Adopting the pet shows three small hearts |
+| Rare happy moments | Delight | Rare | A finished request sends a burst of small block-coloured squares from the notice board for 900 ms, and the reward pops out of it. Claiming a plot draws the dashed line around it in 600 ms. When a plot is given up or freed, the line runs back in 300 ms. A golden gift shows a gold sparkle that rises 8 px above my name and fades, 600 ms in all. On joining, the island's tiles rise in a ripple from the middle within 500 ms. Adopting the pet shows three small hearts |
 
 Motion rules:
 
@@ -417,7 +440,7 @@ Screens:
 | Start | Create an island (name, size with suggested players), load a save file, continue from the autosave | Create island |
 | Character | Name, skin tone, colour, hat and motto. Shown on the first visit and from the menu | Done |
 | Island | The game itself. In a room, the title reads "Mika's room" | None |
-| Menu | Player list with mute, and kick and ban for the host. The room's door and "Send out" (plot owner). Copy the island link, replace the island link (host), save the island (host), delete the autosave (host), leave. The privacy notice | None |
+| Menu | Player list with mute, and kick and ban for the host. The room's door, "Send out" and "Give up your plot" (plot owner). Copy the island link, replace the island link (host), save the island (host), delete the autosave (host), leave. The privacy notice | None |
 
 Opening an island link skips the start screen. Text is in English in the first version. The character and start screens open with one line that says what Sofa Lobby is, and link the privacy notice.
 
@@ -464,8 +487,10 @@ Screen states:
 | Link copied | "Link copied" |
 | Building on someone's plot | "This is Mika's plot. Ask them for building rights." with the owner's name |
 | All plots taken | "All six plots are taken. The host can free one." |
+| Home on unfit land | "A home needs flat, empty grass, 6 by 6 tiles: no water, hills, trees or building." |
+| Home over someone's plot | "That land is part of someone's plot." |
 | Way blocked | The tile shows a crossed outline and the character stays put |
-| No open requests | "All requests are done." |
+| No open requests | "All requests are done.", or "More requests show up as you finish these." while a strand goes on |
 | Name already on the island | "That name's already taken here. Try another." |
 | Door not in a wall | "A door goes in a wall: put wood, stone or room wall blocks on both sides of it first." |
 | Door on a free plot | "Only a door on someone's plot leads to a room." |
@@ -478,7 +503,7 @@ Screen states:
 Words used in the game:
 
 - Island: the shared outdoor world.
-- Plot, also called home: the 6 by 6 patch of the island that belongs to one player.
+- Plot, also called home: the 6 by 6 patch of the island that belongs to one player. It exists only while someone owns it.
 - Shared land: every part of the island that is not a plot.
 - Block: a piece that stacks. Item: a thing that stands on top of a stack.
 - Request: a small goal shown on the notice board.

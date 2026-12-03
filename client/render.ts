@@ -3,8 +3,8 @@
 // Moving things (characters, pets, bubbles, effects) are drawn on top every frame, in depth order,
 // with the columns in front of them drawn again so blocks still hide what stands behind them.
 
-import { block, COLOURS, item, LIMITS, PET_COLOURS, SKIN_TONES, WATER as WATER_THING, WISHES } from '../shared/content.ts';
-import { at, findPath, height, isWater, plotAt, walkable, wallLine, type Island, type Pet, type Plot } from '../shared/island.ts';
+import { AIR, block, COLOURS, item, LIMITS, PET_COLOURS, SKIN_TONES, WATER as WATER_THING, WISHES } from '../shared/content.ts';
+import { at, findPath, height, isWater, laid, plotAt, run, walkable, wallLine, type Island, type Pet, type Plot, type Tile } from '../shared/island.ts';
 import { INK, night as nightTint, NIGHT_SIDES, PANEL, shade } from '../shared/palette.ts';
 import type { PlayerView } from '../shared/protocol.ts';
 
@@ -15,6 +15,16 @@ const LEAVES = '#5cbf68';
 const Z_WATER = -0.3; // the foot of the land
 const Z_SURFACE = 0.7; // the water's surface, just under the grass, so a pond looks filled and not like a pit
 const SEAT_Z = 0.3;
+
+/** A bridge over water: a plank deck on posts, a little above the land, lower where it meets the shore, so it arches. */
+const isBridge = (t: Tile | undefined) => t?.b[0] === 'bridge';
+function bridgeTop(is: Island, x: number, y: number) {
+  const shore = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+    const n = at(is, x + dx, y + dy);
+    return !!n && !isWater(n) && !isBridge(n);
+  });
+  return shore ? 1.12 : 1.3;
+}
 const STEP_MS = 120;
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
@@ -56,7 +66,11 @@ export interface RP {
   hidden: Tween;
 }
 
-export interface Anim { kind: 'place' | 'remove'; x: number; y: number; z: number; thing: string; t0: number }
+// flat: only a top face moves (a path laid into the ground, or ground painted over `was`)
+export interface Anim { kind: 'place' | 'remove'; x: number; y: number; z: number; thing: string; t0: number; flat?: boolean; was?: string }
+
+/** What a screen point hits: a view tile, the level k of the block hit (-1: the water's surface), and which face. */
+export interface Hit { x: number; y: number; k: number; face: 'top' | 'left' | 'right' | 'item' }
 
 export interface Scene {
   island: Island; // the grid on view: the island, or the room the player is in
@@ -66,10 +80,13 @@ export interface Scene {
   me?: RP;
   now: number;
   reduced: boolean;
-  ring?: { x: number; y: number; bad: boolean } | null;
+  ring?: { x: number; y: number; bad: boolean; z?: number; air?: boolean } | null; // z: its height; air: a box in the air
   crossed?: { x: number; y: number; until: number } | null;
   anims: Anim[];
   claim?: { plot: number; t0: number } | null;
+  site?: { x: number; y: number } | null; // where I could make a home
+  gift?: { t0: number } | null; // a rare item came to me
+  freed?: { x: number; y: number; t0: number } | null; // a plot that was just given up or freed
   burst?: { t0: number } | null;
   hearts?: { id: string; t0: number } | null;
   joinT0: number;
@@ -85,6 +102,7 @@ const DAY_SHAPES = new Set(['flower', 'lantern', 'gate', 'switch', 'pad', 'arrow
 const zAt = (is: Island, x: number, y: number) => {
   const t = at(is, x, y);
   if (!t) return 0;
+  if (isBridge(t)) return bridgeTop(is, x, y);
   return isWater(t) ? Z_SURFACE : height(t) + (t.i && item(t.i)?.seat ? SEAT_Z : 0);
 };
 
@@ -225,23 +243,38 @@ export class Renderer {
     return this.P(x, y, zAt(is, x, y));
   }
 
-  /** Frontmost tile under a screen point, counting what stands on it. */
-  pick(is: Island, sx: number, sy: number): XY | null {
+  /** The frontmost block or thing under a screen point, and the face of it that was hit. */
+  pick(is: Island, sx: number, sy: number): Hit | null {
     this.useScreen();
     for (let s = 2 * is.w - 2; s >= 0; s--) {
       for (let x = Math.min(s, is.w - 1); x >= Math.max(0, s - is.w + 1); x--) {
         const y = s - x;
         const [cx, cy] = this.P(x, y, 0);
-        if (Math.abs(sx - cx) > this.tw / 2) continue;
-        const t = is.tiles[y * is.w + x];
-        const zTop = isWater(t) ? Z_SURFACE : height(t) + (t.i ? (item(t.i)?.height ?? 0.3) : 0);
-        const zBot = isWater(t) ? Z_SURFACE : Z_WATER;
-        const top = cy - zTop * this.bh;
-        const bot = cy - zBot * this.bh;
-        // column outline: diamond at the top, straight sides, diamond at the bottom
         const dx = Math.abs(sx - cx) / (this.tw / 2);
+        if (dx > 1) continue;
+        // a box's outline: diamond at the top, straight sides, diamond at the bottom
         const half = (1 - dx) * this.th / 2;
-        if (sy >= top - half && sy <= bot + half) return [x, y];
+        const inside = (z0: number, z1: number) => sy >= cy - z1 * this.bh - half && sy <= cy - z0 * this.bh + half;
+        const face = (z1: number): Hit['face'] => (sy <= cy - z1 * this.bh + half ? 'top' : sx < cx ? 'left' : 'right');
+        const t = is.tiles[y * is.w + x];
+        if (isWater(t)) {
+          if (inside(Z_SURFACE, Z_SURFACE)) return { x, y, k: -1, face: 'top' };
+          continue;
+        }
+        if (isBridge(t)) {
+          const top = bridgeTop(is, x, y);
+          if (inside(Z_WATER, top)) return { x, y, k: 0, face: face(top) };
+          continue;
+        }
+        // front first: the blocks over the ground, the thing standing on the ground, then the ground part
+        const n = run(t), floor = height(t);
+        for (let k = t.b.length - 1; k >= n; k--) if (t.b[k] !== AIR && inside(k, k + 1)) return { x, y, k, face: face(k + 1) };
+        if (t.i && inside(floor, floor + (item(t.i)?.height ?? 0.3))) return { x, y, k: floor - 1, face: 'item' };
+        for (let k = floor - 1; k >= 0; k--) {
+          if (!inside(k || Z_WATER, k + 1)) continue;
+          const f = face(k + 1);
+          return { x, y, k: f === 'top' && floor < n ? n - 1 : k, face: f }; // the top of a laid path is the path's
+        }
       }
     }
     return null;
@@ -316,6 +349,18 @@ export class Renderer {
     const ripple = sc.now - sc.joinT0 < 500 && !sc.reduced && !sc.inside;
     const mid = is.w / 2;
     if (sc.inside) this.walls(c, is.w);
+    else if (this.tw >= 24) {
+      // the sea goes on past the grid: its waves fill the rest of the view, under everything else
+      const u = (sx: number) => (sx - this.ox) / (this.tw / 2) + (this.camX - this.camY); // x - y at a screen x
+      const v = (sy: number) => (sy - this.oy + Z_SURFACE * this.bh) / (this.tw / 4) + (this.camX + this.camY); // x + y at a screen y
+      for (let sum = Math.floor(v(0)) - 1; sum <= Math.ceil(v(Hc)) + 1; sum++) {
+        for (let dif = Math.floor(u(0)) - 1; dif <= Math.ceil(u(Wc)) + 1; dif++) {
+          if ((sum + dif) & 1) continue;
+          const x = (sum + dif) / 2, y = (sum - dif) / 2;
+          if (x < 0 || y < 0 || x >= is.w || y >= is.w) this.pattern(c, 'waves', x, y, Z_SURFACE, sc);
+        }
+      }
+    }
     for (let s = 0; s <= 2 * is.w - 2; s++) {
       for (let x = Math.max(0, s - is.w + 1); x <= Math.min(s, is.w - 1); x++) {
         const y = s - x;
@@ -330,7 +375,7 @@ export class Renderer {
       }
     }
     for (let i = 0; i < is.plots.length; i++) {
-      if (sc.claim?.plot === i && sc.now - sc.claim.t0 < 600) continue;
+      if (!is.plots[i].owner || (sc.claim?.plot === i && sc.now - sc.claim.t0 < 600)) continue;
       this.plotEdge(c, is.plots[i], 1);
     }
   }
@@ -377,51 +422,82 @@ export class Renderer {
     c.restore();
   }
 
-  /** Two small lit windows on the visible sides of the block at height i. */
+  /** A window block's glass on its two visible sides: water blue by day, lit in flower yellow at night. */
   windows(c: CanvasRenderingContext2D, x: number, y: number, z: number) {
-    const lit = '#fac775';
-    const quad = (pts: [number, number, number][]) => {
-      c.beginPath();
-      pts.forEach(([px, py, pz], k) => {
-        const [sx, sy] = this.P(px, py, pz);
-        if (k) c.lineTo(sx, sy); else c.moveTo(sx, sy);
-      });
+    const sides = [(u: number, v: number) => this.P(x + u, y + 0.5, z + v), (u: number, v: number) => this.P(x + 0.5, y - u, z + v)];
+    c.strokeStyle = INK;
+    c.lineWidth = Math.max(1, this.lw * 0.7);
+    for (const at of sides) {
+      const path = (pts: XY[]) => {
+        c.beginPath();
+        pts.forEach(([u, v], k) => { const [sx, sy] = at(u, v); if (k) c.lineTo(sx, sy); else c.moveTo(sx, sy); });
+      };
+      path([[-0.3, 0.2], [0.3, 0.2], [0.3, 0.8], [-0.3, 0.8]]);
       c.closePath();
-      c.fillStyle = lit;
+      c.fillStyle = this.night ? '#fac775' : WATER;
       c.fill();
-      c.strokeStyle = INK;
-      c.lineWidth = Math.max(1, this.lw * 0.7);
       c.stroke();
-    };
-    quad([[x - 0.15, y + 0.5, z + 0.7], [x + 0.15, y + 0.5, z + 0.7], [x + 0.15, y + 0.5, z + 0.3], [x - 0.15, y + 0.5, z + 0.3]]);
-    quad([[x + 0.5, y + 0.15, z + 0.7], [x + 0.5, y - 0.15, z + 0.7], [x + 0.5, y - 0.15, z + 0.3], [x + 0.5, y + 0.15, z + 0.3]]);
+      if (this.tw < 24) continue; // the cross only where it can be seen
+      path([[0, 0.2], [0, 0.8]]);
+      c.stroke();
+      path([[-0.3, 0.5], [0.3, 0.5]]);
+      c.stroke();
+    }
   }
 
   /** One tile: its stack of blocks, its top pattern and its item. */
-  column(c: CanvasRenderingContext2D, sc: Scene, x: number, y: number, o: { lift?: number; skip?: Anim; alpha?: number } = {}) {
+  // from: only the blocks from that level up, as an overhang drawn again over someone under it
+  column(c: CanvasRenderingContext2D, sc: Scene, x: number, y: number, o: { lift?: number; skip?: Anim; alpha?: number; from?: number } = {}) {
     const is = sc.island;
     const t = is.tiles[y * is.w + x];
     const lift = o.lift ?? 0;
     if (o.alpha !== undefined) c.globalAlpha = o.alpha;
-    if (isWater(t)) {
+    if (!o.from && (isWater(t) || isBridge(t))) {
       this.face(c, [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]], Z_SURFACE + lift, this.night ? nightTint(WATER) : WATER, false);
       if (this.tw >= 24) this.pattern(c, 'waves', x, y, Z_SURFACE + lift, sc);
-    } else {
-      const blocks = o.skip && !t.i ? t.b.slice(0, -1) : t.b;
-      const inPlot = plotAt(is, x, y) >= 0;
-      for (let i = 0; i < blocks.length; i++) {
-        const def = block(blocks[i]);
-        const topBlock = i === blocks.length - 1;
-        const colour = topBlock && inPlot && blocks[i] === 'grass' ? PLOT_GROUND : def?.colour ?? '#ff00ff';
-        const z0 = (i === 0 ? Z_WATER : i) + lift;
-        this.box(c, x, y, z0, 1, 1, i + 1 + lift - z0, colour, { outline: this.outlines, topColour: topBlock ? colour : undefined, night: this.night });
-        // a house's wooden walls show lit windows at night
-        if (this.night && blocks[i] === 'wood' && i >= 1 && hash(x, y + i) % 2 === 0) this.windows(c, x, y, i + lift);
-        if (topBlock && def?.pattern && this.tw >= 24) this.pattern(c, def.pattern, x, y, i + 1 + lift, sc);
+    }
+    if (isBridge(t)) {
+      if (!o.skip && !o.from) this.deck(c, sc, x, y, lift);
+    } else if (!isWater(t)) {
+      // while a block settles in, the tile shows as it was: without it, or with the ground it was painted over
+      let b = t.b;
+      const sk = o.skip && block(o.skip.thing) ? o.skip : undefined;
+      if (sk) {
+        b = [...t.b];
+        if (sk.was) b[sk.z - 1] = sk.was;
+        else b[sk.z] = AIR;
+        while (b.length && b[b.length - 1] === AIR) b.pop();
       }
-      if (t.i && !(o.skip && o.skip.thing === t.i)) this.item(c, sc, t.i, x, y, blocks.length + lift);
+      const n = run({ b });
+      // a path or carpet laid into its ground is only the top face of the ground block under it
+      const inlay = laid({ b }) ? block(b[n - 1]) : undefined;
+      const inPlot = plotAt(is, x, y) >= 0;
+      for (let i = o.from ?? 0; i < b.length; i++) {
+        if (b[i] === AIR || (inlay && i === n - 1)) continue;
+        const def = block(b[i]);
+        const under = !!inlay && i === n - 2;
+        const topBlock = under || i === b.length - 1 || b[i + 1] === AIR;
+        const colour = topBlock && inPlot && b[i] === 'grass' ? PLOT_GROUND : def?.colour ?? '#ff00ff';
+        const face = under ? inlay : def;
+        const z0 = (i === 0 ? Z_WATER : i) + lift;
+        this.box(c, x, y, z0, 1, 1, i + 1 + lift - z0, colour, { outline: this.outlines, topColour: topBlock ? (under ? inlay!.colour : colour) : undefined, night: this.night });
+        if (b[i] === 'window') this.windows(c, x, y, i + lift);
+        if (topBlock && face?.pattern && this.tw >= 24) this.pattern(c, face.pattern, x, y, i + 1 + lift, sc);
+      }
+      if (!o.from && t.i && !(o.skip && o.skip.thing === t.i)) this.item(c, sc, t.i, x, y, (inlay ? n - 1 : n) + lift);
     }
     c.globalAlpha = 1;
+  }
+
+  /** A bridge's plank deck on its four posts, standing in the water. */
+  deck(c: CanvasRenderingContext2D, sc: Scene, x: number, y: number, lift = 0) {
+    const def = block('bridge')!;
+    const top = bridgeTop(sc.island, x, y) + lift, deck = 0.16;
+    for (const [dx, dy] of [[-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38]]) {
+      this.box(c, x + dx, y + dy, Z_SURFACE + lift, 0.1, 0.1, top - deck - Z_SURFACE - lift, def.colour, { outline: this.outlines, night: this.night });
+    }
+    this.box(c, x, y, top - deck, 1, 1, deck, def.colour, { outline: this.outlines, night: this.night });
+    if (this.tw >= 24) this.pattern(c, 'planks', x, y, top, sc);
   }
 
   face(c: CanvasRenderingContext2D, pts: XY[], z: number, colour: string, outline: boolean) {
@@ -577,12 +653,28 @@ export class Renderer {
         b(0, 0, 0.55, 0.8, 0.8, 0.1, def.colour);
         break;
       case 'fence': {
-        const l = same(-1, 0) ? -0.5 : -0.4;
-        const r = same(1, 0) ? 0.5 : 0.4;
-        b(-0.36, 0, 0, 0.1, 0.1, 0.75, def.colour);
-        b((l + r) / 2, 0, 0.42, r - l, 0.07, 0.12, def.colour);
-        b((l + r) / 2, 0, 0.18, r - l, 0.07, 0.12, def.colour);
-        b(0.36, 0, 0, 0.1, 0.1, 0.75, def.colour);
+        // joins the fences and gates beside it: a straight run either way, or a corner with a post where the arms meet
+        const joins = (dx: number, dy: number) => ['fence', 'gate', 'gate-open'].includes(at(is, x + dx, y + dy)?.i ?? '');
+        const [w, e, n, s] = [joins(-1, 0), joins(1, 0), joins(0, -1), joins(0, 1)];
+        const post = (dx: number, dy: number) => b(dx, dy, 0, 0.14, 0.14, 0.8, def.colour);
+        // two boards from a to b along x or y, wide enough that the wood shows between the ink outlines
+        const rails = (along: 'x' | 'y', a: number, z: number) => {
+          for (const h of [0.44, 0.14]) along === 'x' ? b((a + z) / 2, 0, h, z - a, 0.06, 0.2, def.colour) : b(0, (a + z) / 2, h, 0.06, z - a, 0.2, def.colour);
+        };
+        if ((w || e) && (n || s)) {
+          if (w) rails('x', -0.5, 0);
+          if (n) rails('y', -0.5, 0);
+          post(0, 0);
+          if (e) rails('x', 0, 0.5);
+          if (s) rails('y', 0, 0.5);
+        } else {
+          const along = n || s ? 'y' : 'x';
+          const [back, front] = along === 'x' ? [w, e] : [n, s];
+          const at2 = (d: number): [number, number] => (along === 'x' ? [d, 0] : [0, d]);
+          post(...at2(-0.36));
+          rails(along, back ? -0.5 : -0.4, front ? 0.5 : 0.4);
+          post(...at2(0.36));
+        }
         break;
       }
       case 'door': {
@@ -703,9 +795,10 @@ export class Renderer {
     }
   }
 
-  plotEdge(c: CanvasRenderingContext2D, p: Plot, k: number) {
-    const S = LIMITS.plotSize;
-    const corners: XY[] = [[p.x - 0.5, p.y - 0.5], [p.x + S - 0.5, p.y - 0.5], [p.x + S - 0.5, p.y + S - 0.5], [p.x - 0.5, p.y + S - 0.5]];
+  plotEdge(c: CanvasRenderingContext2D, p: { x: number; y: number; owner?: unknown }, k: number) {
+    // a little inside the plot: on the tile edges it would vanish into the ink outlines of the grid
+    const S = LIMITS.plotSize, lo = -0.5 + 0.12, hi = S - 0.5 - 0.12;
+    const corners: XY[] = [[p.x + lo, p.y + lo], [p.x + hi, p.y + lo], [p.x + hi, p.y + hi], [p.x + lo, p.y + hi]];
     const z = 1;
     c.save();
     c.strokeStyle = INK;
@@ -725,7 +818,7 @@ export class Renderer {
       }
       c.stroke();
     } else {
-      // a free plot site: corner marks, so it shows without relying on colour
+      // where a home could go: corner marks, so it shows without relying on colour
       c.beginPath();
       for (let i = 0; i < 4; i++) {
         const a = corners[i], prev = corners[(i + 3) % 4], next = corners[(i + 1) % 4];
@@ -746,8 +839,29 @@ export class Renderer {
     const is = sc.island;
     const now = sc.now;
 
-    if (sc.ring) this.ringAt(c, is, sc.ring.x, sc.ring.y, sc.ring.bad);
+    if (sc.ring) this.ringAt(c, is, sc.ring.x, sc.ring.y, sc.ring.bad, sc.ring.z, sc.ring.air);
     if (sc.crossed && sc.crossed.until > now) this.ringAt(c, is, sc.crossed.x, sc.crossed.y, true);
+    if (sc.freed) {
+      // a plot given up or freed: its dashed edge runs back the way it was drawn, faster, 300 ms
+      const t = now - sc.freed.t0;
+      const p = { x: sc.freed.x, y: sc.freed.y, owner: true };
+      if (sc.reduced && t < 150) {
+        c.save();
+        c.globalAlpha = 1 - t / 150;
+        this.plotEdge(c, p, 1);
+        c.restore();
+      } else if (!sc.reduced && t < 300) this.plotEdge(c, p, 1 - t / 300);
+    }
+    if (sc.site) {
+      // where I could make a home: the plot ground, faint, so the square shows before it is mine
+      // ponytail: drawn over the cached terrain, so a hill in front of the square gets tinted too; redraw those columns if it shows
+      const S = LIMITS.plotSize, { x, y } = sc.site;
+      c.save();
+      c.globalAlpha = 0.6;
+      this.face(c, [[x - 0.5, y - 0.5], [x + S - 0.5, y - 0.5], [x + S - 0.5, y + S - 0.5], [x - 0.5, y + S - 0.5]], 1, this.night ? nightTint(PLOT_GROUND) : PLOT_GROUND, false);
+      c.restore();
+      this.plotEdge(c, sc.site, 1);
+    }
     if (sc.claim && now - sc.claim.t0 < 600 && is.plots[sc.claim.plot]) {
       this.plotEdge(c, is.plots[sc.claim.plot], sc.reduced ? 1 : clamp01((now - sc.claim.t0) / 600));
     }
@@ -776,24 +890,35 @@ export class Renderer {
         d: a.x + a.y,
         draw: () => {
           c.save();
-          const [sx, sy] = this.P(a.x, a.y, a.z);
+          const def = block(a.thing);
+          // it moves about where it is drawn: a bridge's deck stands above the water, a laid path's face lies on the ground
+          const [sx, sy] = this.P(a.x, a.y, a.thing === 'bridge' && !a.flat ? bridgeTop(is, a.x, a.y) : a.z);
           let s = 1, drop = 0, alpha = 1;
           if (sc.reduced) alpha = a.kind === 'place' ? k : 1 - k;
-          else if (a.kind === 'place') { s = 1.06 - 0.06 * easeOut(k); drop = -4 * (1 - easeOut(k)); }
+          else if (a.kind === 'place') { s = 1.06 - 0.06 * easeOut(k); drop = a.flat ? 0 : -4 * (1 - easeOut(k)); } // laid into the ground: no drop
           else { s = 1 - 0.1 * easeOut(k); alpha = 1 - k; }
           c.globalAlpha = alpha;
           c.translate(sx, sy + drop);
           c.scale(s, s);
           c.translate(-sx, -sy);
-          if (block(a.thing)) this.box(c, a.x, a.y, a.z, 1, 1, 1, block(a.thing)!.colour, { outline: this.outlines });
-          else this.item(c, sc, a.thing, a.x, a.y, a.z);
+          if (def && a.flat) {
+            const corners: XY[] = [[a.x - 0.5, a.y - 0.5], [a.x + 0.5, a.y - 0.5], [a.x + 0.5, a.y + 0.5], [a.x - 0.5, a.y + 0.5]];
+            const colour = a.thing === 'grass' && plotAt(is, a.x, a.y) >= 0 ? PLOT_GROUND : def.colour;
+            this.face(c, corners, a.z, this.night ? nightTint(colour) : colour, this.outlines);
+            if (def.pattern && this.tw >= 24) this.pattern(c, def.pattern, a.x, a.y, a.z, sc);
+          } else if (def?.onWater) this.deck(c, sc, a.x, a.y);
+          else if (def) {
+            this.box(c, a.x, a.y, a.z, 1, 1, 1, def.colour, { outline: this.outlines, night: this.night });
+            if (a.thing === 'window') this.windows(c, a.x, a.y, a.z);
+          } else this.item(c, sc, a.thing, a.x, a.y, a.z);
           c.restore();
         },
       });
     }
 
     // columns in front of a moving thing are drawn again over it; in front of me they turn see-through
-    const redraw = new Map<number, { mine: boolean; clip: [number, number, number, number][] }>();
+    // keyed by tile index; an overhang over someone's own tile is keyed -1 - index, and drawn from its level up
+    const redraw = new Map<number, { mine: boolean; clip: [number, number, number, number][]; from?: number }>();
     const meKey = sc.me ? sc.me.v.id : '';
     for (const p of sc.players) {
       const [px, py] = this.P(p.fx, p.fy, p.fz);
@@ -801,16 +926,19 @@ export class Renderer {
       const rect: [number, number, number, number] = [pL, pTop - 10, pR - pL, py + this.th * 0.3 - pTop + 10];
       const bx = Math.round(p.fx), by = Math.round(p.fy);
       let hides = false;
-      for (let k = 1; k <= 14; k++) {
+      // a column k steps in front covers someone when it is taller than about 1.7 × k, so towers far off count too
+      for (let k = 1; k <= is.w; k++) {
         for (const [x, y] of [[bx + k, by + k], [bx + k, by + k - 1], [bx + k - 1, by + k], [bx + k, by + k - 2], [bx + k - 2, by + k]] as XY[]) {
           const t = at(is, x, y);
           if (!t || isWater(t)) continue;
           if (x + y <= p.fx + p.fy + 0.01) continue;
           const [cx, cy] = this.P(x, y, 0);
-          const top = cy - (height(t) + (t.i ? (item(t.i)?.height ?? 0.3) : 0)) * this.bh - this.th / 2;
+          const itemH = t.i ? (item(t.i)?.height ?? 0.3) : 0;
+          const up = run(t) < t.b.length ? t.b.length : height(t); // up to its highest block, over an overhang too
+          const top = cy - Math.max(up, height(t) + itemH) * this.bh - this.th / 2;
           if (cx + this.tw / 2 < pL || cx - this.tw / 2 > pR || top > py || cy + this.th < pTop) continue;
           // flowers and low items do not count as hiding someone
-          if (height(t) <= Math.round(p.fz) && (!t.i || (item(t.i)?.height ?? 0) < 0.9)) continue;
+          if (up <= Math.round(p.fz) && (!t.i || itemH < 0.9)) continue;
           const idx = y * is.w + x;
           const r = redraw.get(idx) ?? { mine: false, clip: [] };
           r.clip.push(rect);
@@ -818,20 +946,34 @@ export class Renderer {
           redraw.set(idx, r);
         }
       }
+      // an overhang over someone's own tile hangs in front of their head
+      const own = at(is, bx, by);
+      if (own && run(own) < own.b.length) {
+        let k0 = run(own);
+        while (own.b[k0] === AIR) k0++;
+        if (this.P(bx, by, k0)[1] + this.th / 2 > pTop) {
+          const key = -1 - (by * is.w + bx);
+          const r = redraw.get(key) ?? { mine: false, clip: [], from: run(own) };
+          r.clip.push(rect);
+          if (p.v.id === meKey) { r.mine = true; hides = true; }
+          redraw.set(key, r);
+        }
+      }
       if (p.v.id === meKey) retarget(p.hidden, hides ? 1 : 0, now, sc.reduced ? 1 : 150);
     }
     const seeThrough = sc.me ? 1 - 0.6 * tween(sc.me.hidden, now) : 1;
     // redrawn only inside the outline of who they hide, so their buried lower sides stay buried
-    for (const [idx, r] of redraw) {
+    for (const [key, r] of redraw) {
+      const idx = key < 0 ? -1 - key : key;
       const x = idx % is.w, y = (idx / is.w) | 0;
       things.push({
-        d: x + y,
+        d: x + y + (r.from ? 0.6 : 0), // an overhang goes over whoever is under it, even halfway through a step
         draw: () => {
           c.save();
           c.beginPath();
           for (const [rx, ry, rw, rh] of r.clip) c.rect(rx, ry, rw, rh);
           c.clip();
-          this.column(c, sc, x, y, { alpha: r.mine ? seeThrough : 1 });
+          this.column(c, sc, x, y, { alpha: r.mine ? seeThrough : 1, from: r.from });
           c.restore();
         },
       });
@@ -844,25 +986,29 @@ export class Renderer {
     this.labels(c, sc);
   }
 
-  ringAt(c: CanvasRenderingContext2D, is: Island, x: number, y: number, bad: boolean) {
+  /** A ring on a tile at height z (its ground by default). `air`: a whole box, where a block would go in the air. */
+  ringAt(c: CanvasRenderingContext2D, is: Island, x: number, y: number, bad: boolean, zAt?: number, air = false) {
     const t = at(is, x, y);
     if (!t) return;
-    const z = isWater(t) ? Z_SURFACE : height(t);
-    const pts = ([[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]] as XY[]).map(([a, b]) => this.P(a, b, z));
-    const path = () => {
-      c.beginPath();
-      pts.forEach(([sx, sy], i) => (i ? c.lineTo(sx, sy) : c.moveTo(sx, sy)));
-      c.closePath();
-    };
+    const z = isWater(t) ? Z_SURFACE : zAt ?? height(t);
+    const corners: XY[] = [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]];
+    const pts = corners.map(([a, b]) => this.P(a, b, z));
+    const lines: [XY[], boolean][] = [[pts, true]];
+    if (air) {
+      const up = corners.map(([a, b]) => this.P(a, b, z + 1));
+      lines.push([up, true], [[pts[1], up[1]], false], [[pts[2], up[2]], false], [[pts[3], up[3]], false]);
+    }
     // a double ring, ink outside and white inside, stays visible on every colour
-    path();
-    c.strokeStyle = INK;
-    c.lineWidth = 5;
-    c.stroke();
-    path();
-    c.strokeStyle = '#ffffff';
-    c.lineWidth = 2;
-    c.stroke();
+    for (const [w, colour] of [[5, INK], [2, '#ffffff']] as const) {
+      c.beginPath();
+      for (const [ps, closed] of lines) {
+        ps.forEach(([sx, sy], i) => (i ? c.lineTo(sx, sy) : c.moveTo(sx, sy)));
+        if (closed) c.closePath();
+      }
+      c.strokeStyle = colour;
+      c.lineWidth = w;
+      c.stroke();
+    }
     if (bad) {
       // a crossed outline where something is not allowed, instead of a red tint
       c.beginPath();
@@ -1034,6 +1180,19 @@ export class Renderer {
         const [sx, sy] = this.P(p.fx, p.fy, p.fz + 2);
         c.globalAlpha = 1 - k;
         for (let i = 0; i < 3; i++) heart(c, sx + (i - 1) * 14, sy - (sc.reduced ? 0 : 24 * k + i * 4), 6);
+        c.globalAlpha = 1;
+      }
+    }
+    if (sc.gift && sc.me) {
+      // a rare item came to me: a gold sparkle rises over my head and fades, 600 ms in all
+      const t = now - sc.gift.t0;
+      if (t >= 0 && t < 600) {
+        // just above my name label (its middle is 14 px over this point, and it is 22 px tall)
+        const [sx, sy] = this.P(sc.me.fx, sc.me.fy, sc.me.fz + (sc.me.v.sit ? 1.5 : 1.9));
+        const rise = sc.reduced ? 0 : 8 * easeOut(t / 600);
+        const s = sc.reduced ? 1 : 0.95 + 0.05 * easeOut(t / 150);
+        c.globalAlpha = Math.min(1, t / 150, (600 - t) / 200);
+        sparkle(c, sx, sy - 14 - sc.me.hop * 2 - 11 - 12 - rise, 7 * s, '#ffd24d');
         c.globalAlpha = 1;
       }
     }
@@ -1224,7 +1383,7 @@ function star(c: CanvasRenderingContext2D, x: number, y: number, r: number) {
 }
 
 /** A four-pointed white sparkle with an ink edge. */
-function sparkle(c: CanvasRenderingContext2D, x: number, y: number, r: number) {
+function sparkle(c: CanvasRenderingContext2D, x: number, y: number, r: number, fill = '#ffffff') {
   c.beginPath();
   for (let i = 0; i < 8; i++) {
     const a = (i * Math.PI) / 4 - Math.PI / 2;
@@ -1232,7 +1391,7 @@ function sparkle(c: CanvasRenderingContext2D, x: number, y: number, r: number) {
     c.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
   }
   c.closePath();
-  c.fillStyle = '#ffffff';
+  c.fillStyle = fill;
   c.fill();
   c.strokeStyle = INK;
   c.lineWidth = 1.2;
@@ -1269,7 +1428,10 @@ export function drawIcon(canvas: HTMLCanvasElement, thing: string | { char: Play
     r.ox = w / 2;
     r.oy = h * 0.62;
     if (thing === WATER_THING) r.box(c, 0, 0, 0, 1, 1, 0.35, WATER);
-    else if (block(thing)) r.box(c, 0, 0, 0, 1, 1, 1, block(thing)!.colour);
+    else if (block(thing)) {
+      r.box(c, 0, 0, 0, 1, 1, 1, block(thing)!.colour);
+      if (thing === 'window') r.windows(c, 0, 0, 0);
+    }
     else {
       const shape = item(thing)?.shape;
       r.tw = Math.min(w, h) * (shape === 'tree' ? 0.5 : shape === 'flower' ? 1.9 : 0.9);

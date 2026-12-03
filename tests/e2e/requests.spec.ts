@@ -14,11 +14,29 @@ test.describe('step 5: requests, the pet and welcome hints', () => {
     });
     await tapTile(page, board[0], board[1]);
     const dialog = page.getByRole('dialog', { name: 'Notice board' });
-    await expect(dialog).toContainText('Plant 3 trees on shared land');
-    await expect(dialog).toContainText('Reward: The pet can be adopted');
+    await expect(dialog).toContainText('Plant 5 flowers');
+    await expect(dialog).toContainText('Reward: Pink and yellow flowers');
+    await expect(dialog).not.toContainText('Plant 3 trees on shared land'); // it comes after the flowers and the paths
     await expect(dialog).not.toContainText('Two players sit on a sofa together'); // only with two players
-    await expect(dialog.locator('li')).toHaveCount(4);
+    await expect(dialog).toContainText('More requests show up as you finish these.');
+    await expect(dialog.locator('li')).toHaveCount(3);
     await page.keyboard.press('Escape');
+
+    // the flowers and the paths come first: lay them over the socket, away from the flat patches for homes
+    await page.evaluate(() => {
+      const h = (window as any).__sofa;
+      const is = h.S.island;
+      const inPatch = (x: number, y: number) => is.plots.some((p: { x: number; y: number }) => x >= p.x - 1 && y >= p.y - 1 && x < p.x + 7 && y < p.y + 7);
+      let n = 0;
+      for (let y = 0; y < is.w && n < 15; y++) for (let x = 0; x < is.w && n < 15; x++) {
+        const t = is.tiles[y * is.w + x];
+        if (t.b.length !== 1 || t.b[0] !== 'grass' || t.i || inPatch(x, y)) continue;
+        h.send({ type: 'place', x, y, thing: n < 5 ? 'flower' : 'path' });
+        n++;
+      }
+    });
+    await expect.poll(() => page.evaluate(() => (window as any).__sofa.S.island.progress.paths ?? 0)).toBe(10);
+    expect(await page.evaluate(() => (window as any).__sofa.R.motions)).toContain('place-settle'); // a path settles into the grass
 
     await pickThing(page, 'Tree');
     const used: [number, number][] = [];
@@ -33,11 +51,12 @@ test.describe('step 5: requests, the pet and welcome hints', () => {
     expect(await page.evaluate(() => (window as any).__sofa.R.motions)).toContain('request-burst');
     await page.getByRole('button', { name: 'Walk', exact: true }).click();
 
-    // claim a home, then adopt at the board
+    // make a home on flat, empty grass, then adopt at the board
     const plot = (await island(page)).plots[4];
     await walkNear(page, plot.x + 2, plot.y + 2);
-    await page.getByRole('button', { name: 'Claim this plot as your home' }).click();
-    await expect.poll(async () => (await island(page)).plots[4].owner?.name).toBe('Rosa');
+    await page.getByRole('button', { name: 'Make your home here' }).click();
+    const mine = async () => (await island(page)).plots.find((q) => q.owner?.name === 'Rosa');
+    await expect.poll(async () => !!(await mine())).toBe(true);
     await walkNear(page, board[0], board[1] + 1);
     await page.locator('#game').focus();
     await page.keyboard.press('f');
@@ -46,7 +65,7 @@ test.describe('step 5: requests, the pet and welcome hints', () => {
     await dialog.getByRole('radio', { name: 'Pink' }).check({ force: true });
     await dialog.getByRole('button', { name: 'Adopt the pet' }).click();
     await expect(dialog).toContainText('Your pink bunny lives on your plot and follows you around.');
-    await expect.poll(async () => (await island(page)).plots[4].pet).toEqual({ kind: 'bunny', colour: 'pink' });
+    await expect.poll(async () => (await mine())?.pet).toEqual({ kind: 'bunny', colour: 'pink' });
     await expect.poll(() => page.evaluate(() => !!(window as any).__sofa.S.players.get((window as any).__sofa.S.me).pet)).toBe(true);
     expect(await page.evaluate(() => (window as any).__sofa.R.motions)).toContain('hearts-rise');
     expect(p.errors).toEqual([]);

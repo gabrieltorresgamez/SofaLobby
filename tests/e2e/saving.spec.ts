@@ -4,12 +4,16 @@ import {
   createIsland, island, joinIsland, me, nearTile, pickThing, player, SMALL, tapTile, tileAt, walkNear,
 } from './helpers.ts';
 
-async function claimPlot(page: Page, plot: number) {
-  const is = await island(page);
-  const p = is.plots[plot];
+/** Walk to the i-th flat patch of a new island and make a home there. Gives the plot's slot and where it lies. */
+async function claimPlot(page: Page, patch: number) {
+  const p = (await island(page)).plots[patch];
   await walkNear(page, p.x + 2, p.y + 2);
-  await page.getByRole('button', { name: 'Claim this plot as your home' }).click();
-  await expect.poll(async () => (await island(page)).plots[plot].owner?.fp).toBe((await me(page)).fp);
+  await page.getByRole('button', { name: 'Make your home here' }).click();
+  const fp = (await me(page)).fp;
+  await expect.poll(async () => (await island(page)).plots.findIndex((q) => q.owner?.fp === fp)).toBeGreaterThanOrEqual(0);
+  const plots = (await island(page)).plots;
+  const i = plots.findIndex((q) => q.owner?.fp === fp);
+  return { ...plots[i], i };
 }
 
 async function saveFile(page: Page) {
@@ -32,7 +36,7 @@ test.describe('step 4: saving and plots', () => {
     const ben = await player(browser, { name: 'Ben' });
     const code = await createIsland(host.page, 'Keep Isle');
     await joinIsland(ben.page, code);
-    await claimPlot(ben.page, 1);
+    const benPlot = await claimPlot(ben.page, 1);
     const [x, y] = await nearTile(host.page);
     await pickThing(host.page, 'Stone');
     await tapTile(host.page, x, y);
@@ -41,8 +45,8 @@ test.describe('step 4: saving and plots', () => {
     const file = await saveFile(host.page);
     expect(file.name).toBe('Keep-Isle.sofalobby.json');
     const save = JSON.parse(file.text);
-    expect(save.version).toBe(3);
-    expect(save.island.plots[1].owner.name).toBe('Ben');
+    expect(save.version).toBe(5);
+    expect(save.island.plots[benPlot.i].owner.name).toBe('Ben');
     expect(file.text).not.toContain(await ben.page.evaluate(() => localStorage.getItem('sofa.key')!.replaceAll('"', '')));
 
     // reload the page, leave, and load the file as a new island
@@ -60,7 +64,7 @@ test.describe('step 4: saving and plots', () => {
 
     // Ben comes back by the new link with his own key and can build on his plot again
     await joinIsland(ben.page, newCode);
-    const p = (await island(ben.page)).plots[1];
+    const p = (await island(ben.page)).plots[benPlot.i];
     await walkNear(ben.page, p.x + 2, p.y + 2);
     await ben.page.evaluate(([px, py]) => (window as any).__sofa.send({ type: 'place', x: px, y: py, thing: 'wood' }), [p.x, p.y]);
     await expect.poll(() => tileAt(ben.page, p.x, p.y)).toEqual({ b: ['grass', 'wood'] });
@@ -73,8 +77,7 @@ test.describe('step 4: saving and plots', () => {
     const ben = await player(browser, { name: 'Ben' });
     const code = await createIsland(host.page);
     await joinIsland(ben.page, code);
-    await claimPlot(ben.page, 2);
-    const p = (await island(ben.page)).plots[2];
+    const p = await claimPlot(ben.page, 2);
     await ben.close();
     // someone else typing the name Ben is not Ben
     const fake = await player(browser, { name: 'Ben' });
@@ -87,18 +90,18 @@ test.describe('step 4: saving and plots', () => {
     expect(await tileAt(fake.page, tx, ty)).toEqual({ b: ['grass'] });
     // the fake gets their own plot and gives the host building rights there
     await fake.page.getByRole('button', { name: 'Walk', exact: true }).click();
-    await claimPlot(fake.page, 3);
+    const p3 = await claimPlot(fake.page, 3);
     const hostId = (await me(host.page)).id;
     await fake.page.evaluate((id) => (window as any).__sofa.send({ type: 'rights', id, on: true }), hostId);
-    const p3 = (await island(host.page)).plots[3];
-    await expect.poll(async () => (await island(host.page)).plots[3].friends.length).toBe(1);
+    await expect.poll(async () => (await island(host.page)).plots[p3.i].friends.length).toBe(1);
     await host.page.evaluate(([x, y]) => (window as any).__sofa.send({ type: 'place', x, y, thing: 'roof' }), [p3.x, p3.y]);
     await expect.poll(() => tileAt(host.page, p3.x, p3.y)).toEqual({ b: ['grass', 'roof'] });
     // the host frees Ben's plot from the menu
     await host.page.getByRole('button', { name: 'Menu' }).click();
     host.page.once('dialog', (d) => d.accept());
     await host.page.locator('#plot-list li', { hasText: "Ben's plot" }).first().getByRole('button', { name: 'Free' }).click();
-    await expect.poll(async () => (await island(host.page)).plots[2].owner).toBeUndefined();
+    await expect.poll(async () => (await island(host.page)).plots[p.i].owner).toBeUndefined();
+    expect(await host.page.evaluate(() => (window as any).__sofa.R.motions)).toContain('plot-undraw');
     await Promise.all([host.close(), fake.close()]);
   });
 
@@ -107,14 +110,13 @@ test.describe('step 4: saving and plots', () => {
     const pal = await player(browser, { name: 'Pal' });
     const code = await createIsland(owner.page);
     await joinIsland(pal.page, code);
-    await claimPlot(owner.page, 0);
+    const p = await claimPlot(owner.page, 0);
     const palId = (await me(pal.page)).id;
-    const p = (await island(owner.page)).plots[0];
     await walkNear(pal.page, p.x + 3, p.y + 3);
     const spot = await owner.page.evaluate((id) => (window as any).__sofa.playerSpot(id), palId);
     await owner.page.mouse.click(spot.x, spot.y);
     await owner.page.getByRole('button', { name: 'Give building rights on my plot' }).click();
-    await expect.poll(async () => (await island(pal.page)).plots[0].friends.length).toBe(1);
+    await expect.poll(async () => (await island(pal.page)).plots[p.i].friends.length).toBe(1);
     const [tx, ty] = await nearTile(pal.page, { inside: [p.x, p.y, p.x + 5, p.y + 5], minDist: 1, maxDist: 3 });
     await pickThing(pal.page, 'Wood');
     await tapTile(pal.page, tx, ty);
@@ -126,10 +128,10 @@ test.describe('step 4: saving and plots', () => {
     const host = await player(browser, { name: 'Host', base: SMALL });
     await createIsland(host.page, 'Auto Isle');
     const [x, y] = await nearTile(host.page);
-    await pickThing(host.page, 'Sand');
+    await pickThing(host.page, 'Wood');
     await tapTile(host.page, x, y);
-    await expect.poll(() => tileAt(host.page, x, y)).toEqual({ b: ['grass', 'sand'] });
-    await expect.poll(() => host.page.evaluate(() => JSON.parse(localStorage.getItem('sofa.autosave') ?? 'null')?.save.island.tiles.join('|').includes('grass,sand')), { timeout: 5000 }).toBe(true);
+    await expect.poll(() => tileAt(host.page, x, y)).toEqual({ b: ['grass', 'wood'] });
+    await expect.poll(() => host.page.evaluate(() => JSON.parse(localStorage.getItem('sofa.autosave') ?? 'null')?.save.island.tiles.join('|').includes('grass,wood')), { timeout: 5000 }).toBe(true);
     const before = await comparable(host.page);
     await host.page.getByRole('button', { name: 'Menu' }).click();
     await host.page.getByRole('button', { name: 'Leave the island' }).click();

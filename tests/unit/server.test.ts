@@ -8,6 +8,9 @@ import { Lobby, weatherKind, type Game, type Settings } from '../../server/game.
 const key = (c: string) => c.repeat(64);
 const ch = (name: string): Char => ({ name, skin: 1, colour: 'aqua', hat: 'none', motto: `${name}'s motto` });
 
+/** Make a home on the i-th flat patch of a new island. A home takes the first free plot slot, which then moves to it. */
+const home = (g: Game, i: number) => ({ type: 'claim', x: g.island.plots[i].x, y: g.island.plots[i].y });
+
 function world(cfg: Partial<Settings> = {}, getJson = async (_url: string): Promise<unknown> => { throw new Error('no network in tests'); }) {
   let t = 1_000_000;
   const logs: string[] = [];
@@ -340,7 +343,7 @@ describe('walking, sitting and building', () => {
   it('builds a rare item only from the builder\'s bag and on their own plot, and gives it back when taken off', () => {
     const { h, g } = w0();
     const fp = g.players.get(h.id)!.fp;
-    h.send({ type: 'claim', plot: 0 });
+    h.send(home(g, 0));
     const plot = g.island.plots[0];
     const [px, py] = [plot.x + 1, plot.y + 1];
     at(g.island, px, py)!.b = ['grass'];
@@ -469,6 +472,64 @@ describe('walking, sitting and building', () => {
     expect(h.last('deny')).toMatchObject({ reason: 'edge' });
   });
 
+  it('builds a roof in the air beside a wall, takes a block from the middle, and undoes both', () => {
+    const w = world();
+    const h = w.host();
+    const g = w.game();
+    const [x, y] = freeTile(g.island, (tx, ty) => !g.occupied(tx, ty) && !g.occupied(tx + 1, ty) && tx > 1 && ty > 1
+      && at(g.island, tx + 1, ty)!.b.join() === 'grass' && !at(g.island, tx + 1, ty)!.i);
+    for (let k = 0; k < 3; k++) h.send({ type: 'place', x, y, thing: 'wood' });
+    h.send({ type: 'place', x: x + 1, y, thing: 'roof', z: 3 });
+    expect(h.last('tile')).toMatchObject({ x: x + 1, y, tile: { b: ['grass', 'air', 'air', 'roof'] } });
+    h.send({ type: 'place', x: x + 1, y, thing: 'roof', z: 5 });
+    expect(h.last('deny')).toMatchObject({ reason: 'air' });
+    h.send({ type: 'undo' });
+    expect(at(g.island, x + 1, y)!.b).toEqual(['grass']);
+    h.send({ type: 'remove', x, y, z: 2 });
+    expect(at(g.island, x, y)!.b).toEqual(['grass', 'wood', 'air', 'wood']);
+    h.send({ type: 'undo' });
+    expect(at(g.island, x, y)!.b).toEqual(['grass', 'wood', 'wood', 'wood']);
+    // a block put under an overhang that was already there is undone, as nothing was built on it since
+    h.send({ type: 'remove', x, y, z: 1 });
+    h.send({ type: 'place', x, y, thing: 'stone', z: 1 });
+    expect(at(g.island, x, y)!.b).toEqual(['grass', 'stone', 'wood', 'wood']);
+    h.send({ type: 'undo' });
+    expect(at(g.island, x, y)!.b).toEqual(['grass', 'air', 'wood', 'wood']);
+  });
+
+  it('paints grass into sand in one go and undoes it back to grass', () => {
+    const w = world();
+    const h = w.host();
+    const g = w.game();
+    const [x, y] = freeTile(g.island, (tx, ty) => !g.occupied(tx, ty) && tx > 1 && ty > 1);
+    h.send({ type: 'place', x, y, thing: 'sand' });
+    expect(h.last('tile')).toMatchObject({ x, y, tile: { b: ['sand'] } });
+    h.send({ type: 'undo' });
+    expect(at(g.island, x, y)!.b).toEqual(['grass']);
+    // a removed top comes back on top, not painted over the ground under it
+    at(g.island, x, y)!.b = ['sand', 'grass'];
+    h.send({ type: 'remove', x, y });
+    h.send({ type: 'undo' });
+    expect(at(g.island, x, y)!.b).toEqual(['sand', 'grass']);
+  });
+
+  it('lays a path into the grass, takes it up again, and undoes both', () => {
+    const w = world();
+    const h = w.host();
+    const g = w.game();
+    const [x, y] = freeTile(g.island, (tx, ty) => !g.occupied(tx, ty) && tx > 1 && ty > 1);
+    h.send({ type: 'place', x, y, thing: 'path' });
+    expect(at(g.island, x, y)!.b).toEqual(['grass', 'path']);
+    h.send({ type: 'remove', x, y });
+    expect(at(g.island, x, y)!.b).toEqual(['grass']);
+    h.send({ type: 'undo' });
+    expect(at(g.island, x, y)!.b).toEqual(['grass', 'path']);
+    h.send({ type: 'place', x, y, thing: 'wood' });
+    expect(h.last('deny')).toMatchObject({ reason: 'laid' });
+    h.send({ type: 'undo' });
+    expect(at(g.island, x, y)!.b).toEqual(['grass']);
+  });
+
   it('refuses building where someone stands, and for players whose building the host switched off', () => {
     const w = world();
     const h = w.host();
@@ -506,12 +567,14 @@ describe('plots, keys and roles', () => {
     const h = w.host();
     const j = w.join(h.last('welcome')!.code, 'b', 'Mika');
     const g = w.game();
-    j.send({ type: 'claim', plot: 0 });
+    j.send(home(g, 0));
     expect(g.island.plots[0].owner?.name).toBe('Mika');
-    j.send({ type: 'claim', plot: 1 });
+    j.send(home(g, 1));
     expect(j.last('deny')).toMatchObject({ reason: 'hasplot' });
-    h.send({ type: 'claim', plot: 0 });
-    expect(h.last('deny')).toMatchObject({ reason: 'taken' });
+    h.send(home(g, 0));
+    expect(h.last('deny')).toMatchObject({ reason: 'taken' }); // that land is Mika's
+    h.send({ type: 'claim', x: 0, y: 0 });
+    expect(h.last('deny')).toMatchObject({ reason: 'site' }); // the sea
     const p = g.island.plots[0];
     h.send({ type: 'place', x: p.x + 1, y: p.y + 1, thing: 'wood' });
     expect(h.last('deny')).toMatchObject({ reason: 'plot', name: 'Mika' });
@@ -528,10 +591,11 @@ describe('plots, keys and roles', () => {
     const h = w.host();
     const code = h.last('welcome')!.code;
     const players = ['b', 'c', 'd', 'e', 'f'].map((k, i) => w.join(code, k, `P${i}`));
-    [h, ...players].forEach((c, i) => c.send({ type: 'claim', plot: i }));
+    const g = w.game();
+    [h, ...players].forEach((c, i) => c.send(home(g, i)));
     h.session.closed();
     const late = w.join(code, '9', 'Late');
-    late.send({ type: 'claim', plot: 2 });
+    late.send({ type: 'claim', x: 3, y: 3 });
     expect(late.last('deny')).toMatchObject({ reason: 'plots-full' });
     expect(players[0].last('plots')!.plots.every((p) => p.owner)).toBe(true);
   });
@@ -541,10 +605,10 @@ describe('plots, keys and roles', () => {
     const h = w.host();
     const code = h.last('welcome')!.code;
     const j = w.join(code, 'b', 'Mika');
-    j.send({ type: 'claim', plot: 2 });
+    j.send(home(w.game(), 2));
     j.session.closed();
     const impostor = w.join(code, 'c', 'Mika');
-    const p = w.game().island.plots[2];
+    const p = w.game().island.plots[0]; // the first free slot
     impostor.send({ type: 'place', x: p.x, y: p.y, thing: 'wood' });
     expect(impostor.last('deny')).toMatchObject({ reason: 'plot' });
     impostor.session.closed();
@@ -552,6 +616,30 @@ describe('plots, keys and roles', () => {
     back.send({ type: 'place', x: p.x, y: p.y, thing: 'wood' });
     expect(at(w.game().island, p.x, p.y)!.b).toEqual(['grass', 'wood']);
     expect(p.owner?.name).toBe('Mika Renamed');
+  });
+
+  it('lets the owner give up their plot, and only the owner or the host; what was built on it turns into shared land', () => {
+    const w = world();
+    const h = w.host();
+    const code = h.last('welcome')!.code;
+    const j = w.join(code, 'b', 'Mika');
+    const k = w.join(code, 'c', 'Kai');
+    const g = w.game();
+    j.send(home(g, 0));
+    const p = g.island.plots[0];
+    const [x, y] = [p.x + 1, p.y + 1];
+    j.send({ type: 'place', x, y, thing: 'wood' });
+    k.send({ type: 'free', plot: 0 });
+    expect(k.last('deny')).toMatchObject({ reason: 'host' });
+    expect(p.owner?.name).toBe('Mika');
+    j.send({ type: 'free', plot: 0 });
+    expect(g.island.plots[0].owner).toBeUndefined();
+    expect(k.last('plots')!.plots[0].owner).toBeUndefined();
+    k.send({ type: 'remove', x, y });
+    expect(at(g.island, x, y)!.b).toEqual(['grass']);
+    j.send(home(g, 1)); // and makes a new home elsewhere, with an empty room
+    expect(g.island.plots[0].owner?.name).toBe('Mika');
+    expect(g.island.plots[0].x).toBe(g.island.plots[1].x);
   });
 
   it('mixes the island id into key fingerprints, so they differ on every island', () => {
@@ -568,7 +656,7 @@ describe('plots, keys and roles', () => {
     const h = w.host();
     const code = h.last('welcome')!.code;
     const j = w.join(code, 'b', 'Mika');
-    j.send({ type: 'claim', plot: 1 });
+    j.send(home(w.game(), 1));
     h.send({ type: 'kick', id: j.id });
     expect(j.last('fail')).toMatchObject({ reason: 'removed' });
     expect(j.closed).toBe(true);
@@ -578,12 +666,13 @@ describe('plots, keys and roles', () => {
     expect(w.join(code, 'b', 'Mika').last('fail')).toMatchObject({ reason: 'removed' });
     // a new phone: new key, same person
     const newPhone = w.join(code, '8', 'Mika');
-    h.send({ type: 'hand', plot: 1, id: newPhone.id });
-    expect(w.game().island.plots[1].owner?.fp).toBe(w.game().players.get(newPhone.id)!.fp);
-    h.send({ type: 'hand', plot: 2, id: newPhone.id });
-    expect(h.last('deny')).toMatchObject({ reason: 'hand' }); // one home per player
-    h.send({ type: 'free', plot: 1 });
-    expect(w.game().island.plots[1].owner).toBeUndefined();
+    h.send({ type: 'hand', plot: 0, id: newPhone.id });
+    expect(w.game().island.plots[0].owner?.fp).toBe(w.game().players.get(newPhone.id)!.fp);
+    const other = w.join(code, '7', 'Kai');
+    h.send({ type: 'hand', plot: 2, id: other.id });
+    expect(h.last('deny')).toMatchObject({ reason: 'hand' }); // a free slot is no land to hand over
+    h.send({ type: 'free', plot: 0 });
+    expect(w.game().island.plots[0].owner).toBeUndefined();
   });
 
   it('keeps the host role with the host key after a reconnect, and keeps the island running while others stay', () => {
@@ -613,6 +702,8 @@ describe('requests and the pet', () => {
     const g = w.game();
     h.send({ type: 'adopt', kind: 'cat', colour: 'white' });
     expect(h.last('deny')).toMatchObject({ reason: 'pet-locked' });
+    g.island.progress.flowers = 5; // the trees come after the flowers and the paths
+    g.island.progress.paths = 10;
     const spots: [number, number][] = [];
     for (let i = 0; i < 3; i++) {
       const s = freeTile(g.island, (x, y) => !g.occupied(x, y) && !spots.some(([a, b]) => Math.abs(a - x) + Math.abs(b - y) < 2));
@@ -624,7 +715,7 @@ describe('requests and the pet', () => {
     expect(req.unlocked).toContain('pet');
     h.send({ type: 'adopt', kind: 'cat', colour: 'white' });
     expect(h.last('deny')).toMatchObject({ reason: 'pet-home' });
-    h.send({ type: 'claim', plot: 0 });
+    h.send(home(g, 0));
     h.send({ type: 'adopt', kind: 'dragon', colour: 'white' });
     expect(g.island.plots[0].pet).toBeNull(); // not a kind of pet: the message is dropped
     h.send({ type: 'adopt', kind: 'cat', colour: 'white' });
@@ -673,10 +764,77 @@ describe('requests and the pet', () => {
     const w = world();
     const h = w.host();
     const g = w.game();
-    h.send({ type: 'claim', plot: 0 });
+    g.island.progress.flowers = 5;
+    g.island.progress.paths = 10;
+    h.send(home(g, 0));
     const p = g.island.plots[0];
     h.send({ type: 'place', x: p.x + 1, y: p.y + 1, thing: 'tree' });
     expect(g.island.progress.trees ?? 0).toBe(0);
+  });
+
+  it('opens a request only once the one before it is done, and gives a rare item to everyone for some', () => {
+    const w = world();
+    const h = w.host();
+    const j = w.join(h.last('welcome')!.code, 'b', 'Mika');
+    const g = w.game();
+    const lay = (c: typeof h, thing: string, n: number) => {
+      for (let i = 0; i < n; i++) {
+        const [x, y] = freeTile(g.island, (tx, ty) => !g.occupied(tx, ty));
+        c.send({ type: 'place', x, y, thing });
+      }
+    };
+    lay(h, 'path', 3);
+    expect(g.island.progress.paths ?? 0).toBe(0); // the paths come after the flowers
+    lay(j, 'flower', 5);
+    expect(h.last('requests')).toMatchObject({ done: 'flowers' });
+    lay(h, 'path', 3);
+    expect(g.island.progress.paths).toBe(3);
+    // the garden strand ends with a golden lantern for everyone on the island
+    Object.assign(g.island.progress, { paths: 10, trees: 3, garden: 20 });
+    g.island.unlocked.push('pet');
+    lay(j, 'lantern', 5);
+    expect(h.last('requests')).toMatchObject({ done: 'lanterns' });
+    for (const c of [h, j]) {
+      expect(c.last('gift')).toMatchObject({ item: 'golden-lantern', from: 'The island' });
+      expect(g.island.bags[g.players.get(c.id)!.fp]['golden-lantern']).toBe(1);
+    }
+  });
+
+  it('counts dancing together, a visit to a room with a friend, and lanterns in rooms but not outside', () => {
+    const w = world();
+    const h = w.host();
+    const j = w.join(h.last('welcome')!.code, 'b', 'Mika');
+    const g = w.game();
+    g.island.progress.sofa = 1;
+    h.send({ type: 'act', kind: 'dance' });
+    w.advance(6000);
+    j.send({ type: 'act', kind: 'dance' });
+    expect(g.island.progress.dance ?? 0).toBe(0); // too far apart in time
+    w.advance(2000);
+    h.send({ type: 'act', kind: 'dance' });
+    expect(g.island.progress.dance).toBe(1);
+    expect(g.island.unlocked).toContain('marble');
+
+    h.send(home(g, 0));
+    expect(g.island.progress.home).toBe(1);
+    Object.assign(g.island.progress, { door: 1, cosy: 2 });
+    const [x, y] = freeTile(g.island, (tx, ty) => !g.occupied(tx, ty));
+    j.send({ type: 'place', x, y, thing: 'lantern' });
+    expect(at(g.island, x, y)!.i).toBe('lantern');
+    expect(g.island.progress.lights ?? 0).toBe(0); // on the island, not in a room
+    const p = g.island.plots[0];
+    const door: [number, number] = [p.x + 2, p.y + 2];
+    at(g.island, door[0] - 1, door[1])!.b = ['grass', 'wood'];
+    at(g.island, door[0] + 1, door[1])!.b = ['grass', 'wood'];
+    at(g.island, ...door)!.i = 'door';
+    g.island.plots[0].room.door = 'open';
+    for (const c of [h, j]) {
+      put(g, c.id, door[0], door[1] + 1);
+      c.send({ type: 'enter', x: door[0], y: door[1] });
+    }
+    expect(g.island.progress.visit).toBe(1);
+    h.send({ type: 'place', x: 4, y: 4, thing: 'lantern' });
+    expect(g.island.progress.lights).toBe(1);
   });
 
   it('unlocks pink and yellow flowers after five flowers, and refuses them before', () => {
@@ -741,7 +899,7 @@ describe('idle, autosave and saving', () => {
     const w = world();
     const h = w.host('a');
     const j = w.join(h.last('welcome')!.code, 'b', 'Mika');
-    j.send({ type: 'claim', plot: 3 });
+    j.send(home(w.game(), 3));
     h.send({ type: 'save' });
     const save = h.last('save')!.save;
     const original = toSave(w.game().island);
@@ -752,7 +910,7 @@ describe('idle, autosave and saving', () => {
     expect(loader.last('welcome')!.host).toBe(true);
     expect(toSave(w2.game().island)).toEqual(original);
     const back = w2.join(loader.last('welcome')!.code, 'b', 'Mika');
-    const p = w2.game().island.plots[3];
+    const p = w2.game().island.plots[0];
     back.send({ type: 'place', x: p.x, y: p.y, thing: 'wood' });
     expect(at(w2.game().island, p.x, p.y)!.b).toEqual(['grass', 'wood']);
   });
@@ -774,7 +932,7 @@ describe('rooms', () => {
     const o = w.join(code, 'b', 'Owner');
     const v = w.join(code, 'c', 'Visitor');
     const g = w.game();
-    o.send({ type: 'claim', plot: 0 });
+    o.send(home(g, 0));
     const p = g.island.plots[0];
     const door: [number, number] = [p.x + 2, p.y + 2];
     at(g.island, door[0] - 1, door[1])!.b = ['grass', 'wood'];

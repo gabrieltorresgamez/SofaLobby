@@ -1,6 +1,6 @@
 # Sofa Lobby
 
-![A small island by the sea with a wooden house, trees and a fenced flower garden. Three players chat, two of them on a red sofa.](client/public/preview.png)
+![A small island by the sea with a wooden house with windows and a porch roof, trees and a fenced flower garden. Two players chat on a red sofa while a third waits under the porch.](client/public/preview.png)
 
 A small blocky island that 2–6 friends build together in the browser. One person creates the island and shares its link. The others join from any device. The full plan is in [PLAN.md](PLAN.md).
 
@@ -87,4 +87,4 @@ Layout:
 
 Content is data. To add a block, item, hat, request, pet, pet wish, villager or villager wish, add one entry to its list in `shared/content.ts`. Saves store blocks and items by name, so old saves still load after you add new ones.
 
-When the save format itself changes, raise `SAVE_VERSION` in `shared/save.ts` and add one step to `UPGRADES` that lifts the previous version. Older files then go through each step before they are checked. The save is at version 3: version 1 had no rooms, and version 2 had a yes-or-no pet and no bags.
+When the save format itself changes, raise `SAVE_VERSION` in `shared/save.ts` and add one step to `UPGRADES` that lifts the previous version. Older files then go through each step before they are checked. The save is at version 5: version 1 had no rooms, version 2 had a yes-or-no pet and no bags, version 3 wrote every block out instead of packing runs as `stone*40`, and version 4 had no gaps (`air`) under overhangs.

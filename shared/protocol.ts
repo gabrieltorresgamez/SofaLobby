@@ -18,7 +18,8 @@
 //   typing  {on}                            show or hide the typing bubble
 //   act     {kind}                          wave or dance
 //   char    {char}                          change name, looks or motto
-//   claim   {plot}                          claim a free plot site as home
+//   claim   {x, y}                          make a home: the 6 by 6 square of flat, empty grass with its top-left at (x, y)
+//   free    {plot}                          give up a plot: its owner, or the host
 //   rights  {id, on}                        plot owner grants or removes building rights for a player
 //   adopt   {kind, colour}                  adopt a pet at the notice board
 //   use     {x, y}                          flip the switch at (x, y), standing next to it
@@ -26,7 +27,6 @@
 //   deal    {id, on}                        accept (on) or turn down the offer from player id
 //   kick    {id} / ban {id}                 host only
 //   nobuild {id, on}                        host only: switch building off or on for a player
-//   free    {plot}                          host only: free a plot
 //   hand    {plot, id}                      host only: hand a plot to a player (lost key)
 //   relink  {}                              host only: replace the island link
 //   save    {}                              host only: ask for the save file
@@ -86,15 +86,18 @@ export type ClientMsg =
   | { type: 'create'; key: string; char: Char; name: string; size: Size }
   | { type: 'load'; key: string; char: Char; save: unknown }
   | { type: 'join'; key: string; char: Char; code: string }
-  | { type: 'walk' | 'sit' | 'remove' | 'enter' | 'use'; x: number; y: number }
-  | { type: 'place'; x: number; y: number; thing: string }
+  | { type: 'walk' | 'sit' | 'enter' | 'use'; x: number; y: number }
+  // z: the level of the block (none: the top thing); a placed block goes there, in the air if it holds on to a neighbour
+  | { type: 'remove'; x: number; y: number; z?: number }
+  | { type: 'place'; x: number; y: number; thing: string; z?: number }
   | { type: 'undo' | 'relink' | 'save' | 'exit' }
   | { type: 'adopt'; kind: string; colour: string }
   | { type: 'chat'; text: string; mode: 'say' | 'shout' | 'whisper'; to?: string }
   | { type: 'typing'; on: boolean }
   | { type: 'act'; kind: 'wave' | 'dance' }
   | { type: 'char'; char: Char }
-  | { type: 'claim' | 'free'; plot: number }
+  | { type: 'claim'; x: number; y: number }
+  | { type: 'free'; plot: number }
   | { type: 'rights' | 'nobuild' | 'answer'; id: string; on: boolean }
   | { type: 'kick' | 'ban' | 'out'; id: string }
   | { type: 'door'; mode: DoorMode }
@@ -147,6 +150,8 @@ const re = (r: RegExp): V => (v) => typeof v === 'string' && r.test(v);
 const oneOf = (list: () => readonly string[]): V => (v) => typeof v === 'string' && list().includes(v);
 const obj: V = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const coord = int(0, 255);
+const opt = (ok: V): V => (v) => v === undefined || ok(v);
+const level = opt(int(0, LIMITS.stack - 1));
 
 const validChar: V = (v) => {
   if (!obj(v)) return false;
@@ -162,17 +167,17 @@ const SHAPES: Record<string, Record<string, V>> = {
   join: { key: re(KEY_RE), char: validChar, code: re(CODE_RE) },
   walk: { x: coord, y: coord },
   sit: { x: coord, y: coord },
-  remove: { x: coord, y: coord },
+  remove: { x: coord, y: coord, z: level },
   enter: { x: coord, y: coord },
   use: { x: coord, y: coord },
-  place: { x: coord, y: coord, thing: str(32, 1) },
+  place: { x: coord, y: coord, thing: str(32, 1), z: level },
   undo: {}, relink: {}, save: {}, exit: {},
   adopt: { kind: oneOf(() => PETS.map((k) => k.name)), colour: oneOf(() => PET_COLOURS.map((c) => c.name)) },
   chat: { text: str(LIMITS.chat, 1), mode: oneOf(() => ['say', 'shout', 'whisper']) },
   typing: { on: bool },
   act: { kind: oneOf(() => ['wave', 'dance']) },
   char: { char: validChar },
-  claim: { plot: int(0, LIMITS.plots - 1) },
+  claim: { x: coord, y: coord },
   free: { plot: int(0, LIMITS.plots - 1) },
   rights: { id: re(ID_RE), on: bool },
   nobuild: { id: re(ID_RE), on: bool },
@@ -203,7 +208,7 @@ export function parse(raw: string): ClientMsg | null {
   const out: Record<string, unknown> = { type: msg.type };
   for (const [k, ok] of Object.entries(shape)) {
     if (!ok(msg[k])) return null;
-    out[k] = typeof msg[k] === 'string' ? clean(msg[k] as string) : msg[k];
+    if (msg[k] !== undefined) out[k] = typeof msg[k] === 'string' ? clean(msg[k] as string) : msg[k];
   }
   if (msg.type === 'chat' && msg.mode === 'whisper') {
     if (!re(ID_RE)(msg.to)) return null;

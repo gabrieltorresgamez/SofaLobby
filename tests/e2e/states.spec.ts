@@ -128,7 +128,7 @@ test.describe('every screen state shows its message', () => {
     const path = info.outputPath('full.json');
     await savedFile(page, (save) => {
       save.island.plots.forEach((pl: any, i: number) => (pl.owner = { fp: String(i).repeat(64), name: `Owner${i}`, motto: '' }));
-      save.island.progress = { flowers: 5, paths: 10, bridge: 3, trees: 3, sofa: 1 };
+      save.island.progress = { flowers: 5, paths: 10, trees: 3, garden: 20, lanterns: 5, bridge: 3, pond: 8, home: 1, door: 1, cosy: 2, lights: 3, sofa: 1, dance: 1, visit: 1 };
     }, path);
     await page.locator('#load-file').setInputFiles(path);
     await expect(page.locator('#hud')).toBeVisible();
@@ -136,11 +136,11 @@ test.describe('every screen state shows its message', () => {
     await page.getByRole('button', { name: 'Save the island' }).click();
     await expect(page.locator('#toast')).toHaveText('Island saved');
     await page.keyboard.press('Escape');
-    // a plot tile: all six plots are taken
+    // all six plots are taken: no home for a seventh player
     const plot = (await island(page)).plots[1];
-    await walkNear(page, plot.x + 2, plot.y + 2);
-    await tapTile(page, plot.x + 3, plot.y + 2);
+    await page.evaluate(() => (window as any).__sofa.send({ type: 'claim', x: 0, y: 0 }));
     await expect(page.locator('#toast')).toHaveText('All six plots are taken. The host can free one.');
+    await walkNear(page, plot.x + 2, plot.y + 2);
     // building on someone's plot
     await page.getByRole('button', { name: 'Build', exact: true }).click();
     await tapTile(page, plot.x + 3, plot.y + 3);

@@ -8,6 +8,8 @@ export interface BlockDef {
   pattern?: 'waves' | 'dots' | 'bricks' | 'speckles' | 'tufts' | 'planks';
   onWater?: boolean; // the only kind of block that goes on water
   wall?: boolean; // a door can stand in a wall of these
+  unlock?: string; // hidden until a finished request unlocks this name
+  ground?: boolean; // placed on other ground it takes its place; on its own kind it stacks
 }
 
 export interface ItemDef {
@@ -31,22 +33,30 @@ export interface RequestDef {
   id: string;
   text: string;
   goal: number;
-  when: { place?: string; shared?: boolean; event?: string };
+  when: { place?: string; shared?: boolean; room?: boolean; event?: string };
   reward: string;
   unlocks: string[];
+  rare?: string; // every player on the island gets one of these rare items when it is done
+  after?: string; // shows, and counts, only once this request is done
   minPlayers?: number;
 }
 
 export const BLOCKS: BlockDef[] = [
-  { name: 'grass', label: 'Grass', colour: '#8fcf5a', pattern: 'tufts' },
-  { name: 'sand', label: 'Sand', colour: '#f7e6b0', pattern: 'dots' },
+  { name: 'grass', label: 'Grass', colour: '#8fcf5a', pattern: 'tufts', ground: true },
+  { name: 'sand', label: 'Sand', colour: '#f7e6b0', pattern: 'dots', ground: true },
   { name: 'stone', label: 'Stone', colour: '#9c9c92', pattern: 'speckles', wall: true },
   { name: 'path', label: 'Path', colour: '#9c9c92', pattern: 'bricks' },
   { name: 'wood', label: 'Wood', colour: '#d49a5c', pattern: 'planks', wall: true },
   { name: 'roof', label: 'Roof', colour: '#ee7b6a' },
+  { name: 'window', label: 'Window', colour: '#d49a5c', wall: true }, // a wooden frame with glass on its sides, lit at night
   { name: 'bridge', label: 'Bridge', colour: '#d49a5c', pattern: 'planks', onWater: true },
   { name: 'wall', label: 'Room wall', colour: '#fff3d6', wall: true },
-  { name: 'floor', label: 'Floor', colour: '#e8c48f', pattern: 'planks' },
+  { name: 'floor', label: 'Floor', colour: '#e8c48f', pattern: 'planks', ground: true },
+  // unlocked by requests
+  { name: 'hedge', label: 'Hedge', colour: '#5cbf68', pattern: 'speckles', unlock: 'hedge' },
+  { name: 'brick', label: 'Brick', colour: '#f2ae45', pattern: 'bricks', wall: true, unlock: 'brick' },
+  { name: 'carpet', label: 'Carpet', colour: '#ed93b1', pattern: 'dots', unlock: 'carpet' }, // laid into a floor, like a path into grass
+  { name: 'marble', label: 'Marble', colour: '#fff8e7', pattern: 'speckles', unlock: 'marble', ground: true },
 ];
 
 const GAME = '#7c89b0';
@@ -57,10 +67,12 @@ export const ITEMS: ItemDef[] = [
   { name: 'flower', label: 'White flower', colour: '#ffffff', shape: 'flower', walk: true, group: 'flower' },
   { name: 'flower-pink', label: 'Pink flower', colour: '#ed93b1', shape: 'flower', walk: true, group: 'flower', unlock: 'flower-pink' },
   { name: 'flower-yellow', label: 'Yellow flower', colour: '#fac775', shape: 'flower', walk: true, group: 'flower', unlock: 'flower-yellow' },
+  { name: 'flower-purple', label: 'Purple flower', colour: '#8f88e6', shape: 'flower', walk: true, group: 'flower', unlock: 'flower-purple' },
   { name: 'sofa', label: 'Sofa', colour: '#ee7b6a', shape: 'sofa', seat: true, height: 0.9 },
+  { name: 'armchair', label: 'Armchair', colour: '#5dcaa5', shape: 'sofa', seat: true, unlock: 'armchair', height: 0.9 },
   { name: 'bench', label: 'Bench', colour: '#d49a5c', shape: 'bench', seat: true, height: 0.7 },
   { name: 'table', label: 'Table', colour: '#d49a5c', shape: 'table', unlock: 'table', height: 0.8 },
-  { name: 'fence', label: 'Fence', colour: '#d49a5c', shape: 'fence', unlock: 'fence', height: 0.8 },
+  { name: 'fence', label: 'Fence', colour: '#e8c48f', shape: 'fence', unlock: 'fence', height: 0.8 },
   { name: 'board', label: 'Notice board', colour: '#d49a5c', shape: 'board', fixed: true, height: 1.6 },
   { name: 'lantern', label: 'Lantern', colour: '#fac775', shape: 'lantern', height: 1.3 }, // lights up at night
   // game parts, for games players make: blue-grey with a cream symbol, told apart by the symbol.
@@ -131,16 +143,37 @@ export const WISHES: { id: string; short: string; text: string; when: RequestDef
 
 export const SKIN_TONES = ['#fbe0c8', '#e8b88a', '#c68c5c', '#a26a40', '#5e3b24'];
 
+// Requests come in strands. One with `after` shows, and counts, only once that one is done, so each
+// strand starts small and grows. Some need friends on the island (minPlayers), some happen in rooms.
 export const REQUESTS: RequestDef[] = [
+  // the garden
   { id: 'flowers', text: 'Plant 5 flowers', goal: 5, when: { place: 'flower' }, reward: 'Pink and yellow flowers', unlocks: ['flower-pink', 'flower-yellow'] },
-  { id: 'paths', text: 'Lay 10 path blocks', goal: 10, when: { place: 'path' }, reward: 'The fence item', unlocks: ['fence'] },
+  { id: 'paths', text: 'Lay 10 path blocks', goal: 10, when: { place: 'path' }, reward: 'The fence item', unlocks: ['fence'], after: 'flowers' },
+  { id: 'trees', text: 'Plant 3 trees on shared land', goal: 3, when: { place: 'tree', shared: true }, reward: 'The pet can be adopted', unlocks: ['pet'], after: 'paths' },
+  { id: 'garden', text: 'Plant 20 flowers', goal: 20, when: { place: 'flower' }, reward: 'Purple flowers and the hedge block', unlocks: ['flower-purple', 'hedge'], after: 'trees' },
+  { id: 'lanterns', text: 'Put up 5 lanterns on shared land', goal: 5, when: { place: 'lantern', shared: true }, reward: 'A golden lantern for everyone here', unlocks: [], rare: 'golden-lantern', after: 'garden' },
+  // the water
   // ponytail: counts bridge blocks placed, not 3 in one line; check connectivity if players game it
   { id: 'bridge', text: 'Build a bridge of 3 blocks', goal: 3, when: { place: 'bridge' }, reward: 'The table item', unlocks: ['table'] },
-  { id: 'trees', text: 'Plant 3 trees on shared land', goal: 3, when: { place: 'tree', shared: true }, reward: 'The pet can be adopted', unlocks: ['pet'] },
+  { id: 'pond', text: 'Dig a pond of 8 water tiles', goal: 8, when: { place: 'water' }, reward: 'The brick block', unlocks: ['brick'], after: 'bridge' },
+  // a home, and the room behind its door
+  { id: 'home', text: 'Make a home on flat, empty grass', goal: 1, when: { event: 'home' }, reward: 'The carpet block', unlocks: ['carpet'] },
+  { id: 'door', text: 'Put a door in a wall', goal: 1, when: { place: 'door' }, reward: 'The armchair', unlocks: ['armchair'], after: 'home' },
+  { id: 'cosy', text: 'Put 2 armchairs in a room', goal: 2, when: { place: 'armchair', room: true }, reward: 'A golden sofa for everyone here', unlocks: [], rare: 'golden-sofa', after: 'door' },
+  { id: 'lights', text: 'Put up 3 lanterns in rooms', goal: 3, when: { place: 'lantern', room: true }, reward: 'A golden tree for everyone here', unlocks: [], rare: 'golden-tree', after: 'cosy' },
+  // together
   { id: 'sofa', text: 'Two players sit on a sofa together', goal: 1, when: { event: 'sofa-together' }, reward: "A star next to the island's name", unlocks: ['star'], minPlayers: 2 },
+  { id: 'dance', text: 'Two players dance at the same time', goal: 1, when: { event: 'dance-together' }, reward: 'The marble block', unlocks: ['marble'], minPlayers: 2, after: 'sofa' },
+  { id: 'visit', text: 'Visit a room with a friend', goal: 1, when: { event: 'visit' }, reward: 'A golden bench for everyone here', unlocks: [], rare: 'golden-bench', minPlayers: 2, after: 'home' },
 ];
 
-export const LIMITS = { name: 16, motto: 40, chat: 120, islandName: 24, stack: 6, hearing: 8, plots: 6, plotSize: 6, room: 8 };
+/** A request shows, and counts, once the one it comes after is done. */
+export function requestOpen(r: RequestDef, progress: Record<string, number>): boolean {
+  const a = r.after ? REQUESTS.find((q) => q.id === r.after) : undefined;
+  return !a || (progress[a.id] ?? 0) >= a.goal;
+}
+
+export const LIMITS = { name: 16, motto: 40, chat: 120, islandName: 24, stack: 256, hearing: 8, plots: 6, plotSize: 6, room: 8 };
 
 export const SIZES = {
   small: { label: 'Small', grid: 32, players: '2–3' },
@@ -155,21 +188,23 @@ export const item = (name: string) => ITEMS.find((i) => i.name === name);
 /** Things a player can pick in the toolbar, given what the island has unlocked. */
 /** Neither a block nor an item: built on a tile with one block, it turns the tile into water. A block built on water fills it. */
 export const WATER = 'water';
+/** A gap in a column, under an overhang. Not a block: it is never placed, and never starts or ends a column. */
+export const AIR = 'air';
 
 export const label = (thing: string) => (thing === WATER ? 'Water' : block(thing)?.label ?? item(thing)?.label ?? thing);
 
 export function placeables(unlocked: readonly string[]): string[] {
   return [
-    ...BLOCKS.map((b) => b.name),
+    ...BLOCKS.filter((b) => !b.unlock || unlocked.includes(b.unlock)).map((b) => b.name),
     WATER,
     ...ITEMS.filter((i) => !i.fixed && !i.of && !i.rare && (!i.unlock || unlocked.includes(i.unlock))).map((i) => i.name),
   ];
 }
 
-export function requestMatches(r: Pick<RequestDef, 'when'>, ev: { place?: string; shared?: boolean; event?: string }): boolean {
+export function requestMatches(r: Pick<RequestDef, 'when'>, ev: { place?: string; shared?: boolean; room?: boolean; event?: string }): boolean {
   if (r.when.event) return r.when.event === ev.event;
   if (!ev.place || !r.when.place) return false;
   const name = ev.place;
   const hit = name === r.when.place || item(name)?.group === r.when.place;
-  return hit && (!r.when.shared || !!ev.shared);
+  return hit && (!r.when.shared || !!ev.shared) && (!r.when.room || !!ev.room);
 }

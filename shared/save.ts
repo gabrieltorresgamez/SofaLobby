@@ -7,8 +7,9 @@
 //     "id": "<32 hex>",            random per island; mixes into key fingerprints
 //     "name": "Sunny Isle",
 //     "size": "small" | "medium" | "large",
-//     "tiles": ["grass", "", "grass,stone|tree", ...],   row by row; blocks bottom first by name,
-//                                                         "|" then the item; "" is water
+//     "tiles": ["grass", "", "grass,stone*3|tree", ...], row by row; blocks bottom first by name, a run of the
+//                                                         same block as name*count, "|" then the item; "" is water;
+//                                                         "air" is a gap under an overhang, never first or last
 //     "plots": [{ "x", "y", "owner": {"fp", "name", "motto"}?, "friends": ["<fp>"], "pet": null | {"kind", "colour"},
 //                 "room": { "tiles": [8 × 8 tiles as above, never water], "door": "open" | "bell" | "locked" } } × 6],
 //     "progress": { "<request id>": count },
@@ -20,13 +21,14 @@
 // Blocks and items are stored by name, so a save still loads after new ones are added.
 // Older versions still load: UPGRADES lifts a file one version at a time, then it is checked as the current one.
 // Version 1 (before rooms) gets an empty room with a doorbell on each plot. Version 2 had a yes-or-no pet (now an
-// orange dog) and no bags.
+// orange dog) and no bags. Version 3 wrote every block out, at most 6 to a tile; version 4 packs runs as name*count.
+// Version 5 adds air: a gap in a column, under an overhang.
 // It holds names, mottos, plots and key fingerprints. It never holds chat.
 
-import { BAG_MAX, block, item, LIMITS, PET_COLOURS, PETS, REQUESTS, SIZES, type Size } from './content.ts';
+import { AIR, BAG_MAX, block, item, LIMITS, PET_COLOURS, PETS, REQUESTS, SIZES, type Size } from './content.ts';
 import { EXIT, newRoom, type DoorMode, type Island, type Plot, type Tile } from './island.ts';
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 5;
 
 export interface SaveFile {
   game: 'sofa-lobby';
@@ -34,7 +36,17 @@ export interface SaveFile {
   island: Omit<Island, 'tiles' | 'w' | 'plots'> & { tiles: string[]; plots: (Omit<Plot, 'room'> & { room?: { tiles: string[]; door: DoorMode } })[] };
 }
 
-const enc = (t: Tile) => t.b.join(',') + (t.i ? '|' + t.i : '');
+/** A tile as stored: runs of the same block packed as name*count, so a tall tower stays a short string. */
+function enc(t: Tile) {
+  const runs: string[] = [];
+  for (let i = 0; i < t.b.length;) {
+    let n = 1;
+    while (t.b[i + n] === t.b[i]) n++;
+    runs.push(n > 1 ? `${t.b[i]}*${n}` : t.b[i]);
+    i += n;
+  }
+  return runs.join(',') + (t.i ? '|' + t.i : '');
+}
 
 /**
  * Each step takes an island from the version it is keyed by to the next. Steps run on untrusted data before any
@@ -52,16 +64,25 @@ const UPGRADES: Record<number, (island: Record<string, unknown>) => void> = {
     }
     s.bags = {};
   },
+  3: () => {}, // version 4 only packs runs, and reads unpacked tiles as they are
+  4: () => {}, // version 5 only allows air in a column
 };
 
 /** One stored tile, or what is damaged about it. */
 function dec(raw: unknown): Tile | string {
-  if (typeof raw !== 'string' || raw.length > 200) return 'tile';
+  if (typeof raw !== 'string' || raw.length > 4000) return 'tile';
   const [blocks, it, extra] = raw.split('|');
-  const b = blocks ? blocks.split(',') : [];
-  if (extra !== undefined || b.length > LIMITS.stack) return 'tile';
-  if (b.some((n) => !block(n))) return 'unknown block in a tile';
-  if (b.slice(0, -1).some((n) => block(n)!.onWater) || (b.length > 1 && block(b[0])!.onWater)) return 'bridge';
+  if (extra !== undefined) return 'tile';
+  const b: string[] = [];
+  for (const run of blocks ? blocks.split(',') : []) {
+    const [name, count, more] = run.split('*');
+    const n = count === undefined ? 1 : /^[1-9]\d{0,2}$/.test(count) ? Number(count) : 0;
+    if (!n || more !== undefined || b.length + n > LIMITS.stack) return 'tile';
+    for (let k = 0; k < n; k++) b.push(name);
+  }
+  if (b.some((n) => n !== AIR && !block(n))) return 'unknown block in a tile';
+  if (b[0] === AIR || b[b.length - 1] === AIR) return 'air at the end of a tile';
+  if (b.slice(0, -1).some((n) => block(n)?.onWater) || (b.length > 1 && block(b[0])!.onWater)) return 'bridge';
   const t: Tile = { b };
   if (it !== undefined) {
     if (!item(it) || !b.length) return 'unknown item in a tile';

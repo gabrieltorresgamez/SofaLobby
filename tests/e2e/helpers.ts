@@ -76,8 +76,12 @@ export async function settle(page: Page) {
   await page.waitForTimeout(50);
 }
 
+/** Where a tile is drawn, after the next frame: a turn or zoom moves the camera only when a frame is drawn. */
 export async function screenOf(page: Page, x: number, y: number) {
-  return page.evaluate(([x, y]) => (window as any).__sofa.tile(x, y) as { x: number; y: number }, [x, y]);
+  return page.evaluate(async ([x, y]) => {
+    await new Promise(requestAnimationFrame);
+    return (window as any).__sofa.tile(x, y) as { x: number; y: number };
+  }, [x, y]);
 }
 
 /** Taps, clicks or right-clicks a tile where it is drawn. */
@@ -92,7 +96,8 @@ export async function tapTile(page: Page, x: number, y: number, how: 'mouse' | '
  * buttons, with no character on it, and where nothing stands in front of it.
  */
 export async function nearTile(page: Page, o: { minDist?: number; maxDist?: number; avoid?: [number, number][]; plotOk?: boolean; inside?: [number, number, number, number] } = {}) {
-  return page.evaluate((o) => {
+  return page.evaluate(async (o) => {
+    await new Promise(requestAnimationFrame); // the camera after a turn or zoom
     const h = (window as any).__sofa;
     const is = h.S.island as IslandLite;
     const m = h.me();
@@ -117,6 +122,9 @@ export async function nearTile(page: Page, o: { minDist?: number; maxDist?: numb
       if (!clear) continue;
       const s = h.tile(x, y);
       if (s.x < 90 || s.x > vw - 90 || s.y < 150 || s.y > vh - 150) continue;
+      // a tap there lands on this tile in the view as it is turned, and not on something in front of it
+      const back = h.pickAt(s.x, s.y);
+      if (!back || back[0] !== x || back[1] !== y) continue;
       cands.push([x, y, d]);
     }
     cands.sort((a, b) => a[2] - b[2]);

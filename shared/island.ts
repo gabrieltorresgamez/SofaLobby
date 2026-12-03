@@ -1,10 +1,10 @@
 // The island, its generation and every game rule about tiles. Server and browser both use
 // these functions, so a rule exists once. Each rule has a test in tests/unit/island.test.ts.
 
-import { block, item, LIMITS, SIZES, WATER, type Size } from './content.ts';
+import { AIR, block, item, LIMITS, SIZES, WATER, type Size } from './content.ts';
 
 export interface Tile {
-  b: string[]; // block names, bottom first; empty means water
+  b: string[]; // block names, bottom first; empty means water. AIR marks a gap under an overhang, never at either end
   i?: string; // item on top
 }
 
@@ -60,18 +60,67 @@ export function gridOf(is: Island, room: number): Island {
 export const at = (is: Island, x: number, y: number): Tile | undefined =>
   x >= 0 && y >= 0 && x < is.w && y < is.w ? is.tiles[y * is.w + x] : undefined;
 
-export const height = (t: Tile) => t.b.length;
+/** What lies flat in which ground: a path in grass or sand, a carpet in a floor. */
+const LAID: Record<string, string[]> = { path: ['grass', 'sand'], carpet: ['floor', 'marble'] };
+/** How many blocks stand from the bottom up before the first gap: the ground part of the column, which people stand on. */
+export const run = (t: Tile) => {
+  const i = t.b.indexOf(AIR);
+  return i < 0 ? t.b.length : i;
+};
+/** A path or carpet on its ground lies in it, flush. The ground block stays under it, so taking it up brings the ground back. */
+export const laid = (t: Tile) => {
+  const n = run(t);
+  return n > 1 && !!LAID[t.b[n - 1]]?.includes(t.b[n - 2]);
+};
+/** Where people and things stand: the top of the ground part. An overhang above does not count. */
+export const height = (t: Tile) => run(t) - (laid(t) ? 1 : 0);
+/** Free blocks of space over where people stand, up to the overhang; Infinity with nothing above. */
+export function headroom(t: Tile) {
+  let k = run(t);
+  while (t.b[k] === AIR) k++;
+  return k < t.b.length ? k - height(t) : Infinity; // from the floor: a laid path is only the ground's top face
+}
+/** People need two blocks of room; a thing needs at least that, and a tree three. */
+export const room = (thing?: string) => Math.max(2, Math.ceil(thing ? item(thing)?.height ?? 0 : 0));
+/** A block at level k that is really there: not a gap, and not a path lying flush in the ground. */
+const solidAt = (t: Tile | undefined, k: number) => !!t && k >= 0 && k < t.b.length && t.b[k] !== AIR && !(laid(t) && k === run(t) - 1);
 export const isWater = (t: Tile) => t.b.length === 0;
 export const top = (t: Tile) => t.b[t.b.length - 1];
-
-export function plotAt(is: Island, x: number, y: number): number {
-  return is.plots.findIndex((p) => x >= p.x && y >= p.y && x < p.x + LIMITS.plotSize && y < p.y + LIMITS.plotSize);
+/**
+ * Ground placed at level z on a tile's ground takes its place (sand turns grass into sand): on the bottom block, which is the
+ * ground whatever it is made of, or on any ground block, like a hill's grass top. On its own kind it stacks, so hills still grow.
+ */
+export function swaps(t: Tile, thing: string, z = t.b.length) {
+  const under = t.b[z - 1];
+  return !!block(thing)?.ground && !!under && under !== AIR && under !== thing && (z === 1 || !!block(under)?.ground)
+    && (t.b[z] ?? AIR) === AIR;
 }
 
-/** A claimed plot's tiles are not shared land; free plot sites are. */
-export function isShared(is: Island, x: number, y: number): boolean {
-  const p = plotAt(is, x, y);
-  return p < 0 || !is.plots[p].owner;
+/** The plot at (x, y), or -1. A plot is there only while someone owns it: an unowned entry is a free slot, not land. */
+export function plotAt(is: Island, x: number, y: number): number {
+  return is.plots.findIndex((p) => p.owner && x >= p.x && y >= p.y && x < p.x + LIMITS.plotSize && y < p.y + LIMITS.plotSize);
+}
+
+/** Shared land: every tile that is not on a plot. */
+export const isShared = (is: Island, x: number, y: number) => plotAt(is, x, y) < 0;
+
+/** Why the 6 by 6 square with its top-left at (x, y) cannot become a home. A home takes flat, empty grass that is on no plot. */
+export function siteDeny(is: Island, x: number, y: number): 'taken' | 'site' | null {
+  const S = LIMITS.plotSize;
+  let why: 'site' | null = null;
+  for (let ty = y; ty < y + S; ty++) for (let tx = x; tx < x + S; tx++) {
+    if (plotAt(is, tx, ty) >= 0) return 'taken';
+    const t = at(is, tx, ty);
+    if (!t || t.i || t.b.length !== 1 || t.b[0] !== 'grass') why = 'site';
+  }
+  return why;
+}
+
+/** A square for a home that takes in (x, y), as near its middle as the land allows, or null. */
+export function siteNear(is: Island, x: number, y: number): [number, number] | null {
+  const order = [2, 3, 1, 4, 0, 5];
+  for (const oy of order) for (const ox of order) if (!siteDeny(is, x - ox, y - oy)) return [x - ox, y - oy];
+  return null;
 }
 
 /** Building rights at (x, y) on the island, or anywhere in plot `room`'s room. */
@@ -83,11 +132,11 @@ export function canBuildAt(is: Island, x: number, y: number, fp: string, room = 
   const p = plotAt(is, x, y);
   if (p < 0) return true;
   const plot = is.plots[p];
-  return !plot.owner || plot.owner.fp === fp || plot.friends.includes(fp);
+  return plot.owner!.fp === fp || plot.friends.includes(fp);
 }
 
 export function walkable(t: Tile | undefined): boolean {
-  if (!t || isWater(t)) return false;
+  if (!t || isWater(t) || headroom(t) < room()) return false;
   return !t.i || !!item(t.i)?.walk;
 }
 
@@ -103,7 +152,7 @@ export const withArrow = (b: Tile, dx: number, dy: number) => {
 export const base = (name: string) => item(name)?.of ?? name;
 
 export type Deny = 'out' | 'water' | 'full' | 'item' | 'bridge' | 'locked' | 'unknown' | 'fixed' | 'bottom' | 'empty' | 'occupied' | 'wall'
-  | 'edge' | 'room-water' | 'high';
+  | 'edge' | 'room-water' | 'high' | 'laid' | 'air' | 'low' | 'hang' | 'filled';
 
 /** Which way a wall runs through (x, y) at the height of its top: 'x', 'y', or null when it is not between two wall blocks. */
 export function wallLine(is: Island, x: number, y: number): 'x' | 'y' | null {
@@ -113,55 +162,94 @@ export function wallLine(is: Island, x: number, y: number): 'x' | 'y' | null {
   return wall(1, 0) && wall(-1, 0) ? 'x' : wall(0, 1) && wall(0, -1) ? 'y' : null;
 }
 
-/** Why `thing` cannot go on (x, y), or null when it can. Plot rights and occupancy are checked by the caller. */
-export function placeDeny(is: Island, x: number, y: number, thing: string): Deny | null {
+/**
+ * Why `thing` cannot go on (x, y), or null when it can. A block goes at level z (by default on top of the whole column): on
+ * what is under it, or in the air, holding on to a block beside, above or below it. A thing stands on the ground part, with
+ * room above it. Plot rights and occupancy are checked by the caller.
+ */
+export function placeDeny(is: Island, x: number, y: number, thing: string, z?: number, stack = false): Deny | null {
   const t = at(is, x, y);
   if (!t) return 'out';
   const b = block(thing);
   const it = item(thing);
   if (!b && !it && thing !== WATER) return 'unknown';
   if (it && (it.fixed || it.of || (it.unlock && !is.unlocked.includes(it.unlock)))) return 'locked';
-  if (t.i) return 'item';
+  if (b?.unlock && !is.unlocked.includes(b.unlock)) return 'locked';
+  const n = run(t), lvl = z ?? (it ? n : t.b.length);
   if (thing === WATER) {
+    if (t.i) return 'item';
     if (!is.plots.length) return 'room-water'; // gridOf gives a room no plots
-    return isWater(t) ? 'empty' : height(t) > 1 ? 'high' : null;
+    return isWater(t) ? 'empty' : t.b.length > 1 ? 'high' : null;
   }
   // a block fills water, except in the outer ring: the sea around the island stays
   const edge = x === 0 || y === 0 || x === is.w - 1 || y === is.w - 1;
-  if (isWater(t)) return !b ? 'water' : edge && !b.onWater ? 'edge' : null;
-  if (block(top(t))?.onWater) return 'bridge';
-  if (b) return b.onWater ? 'water' : height(t) >= LIMITS.stack ? 'full' : null;
-  if (it?.inWall && !wallLine(is, x, y)) return 'wall';
-  return null;
+  if (isWater(t)) return lvl > 0 ? 'water' : !b ? 'water' : edge && !b.onWater ? 'edge' : null;
+  if (block(t.b[0])?.onWater) return 'bridge';
+  if (it) {
+    if (t.i) return 'item';
+    if (lvl > n) return 'hang'; // things stand on the ground, not on top of an overhang
+    if (headroom(t) < room(thing)) return 'low';
+    return it.inWall && !wallLine(is, x, y) ? 'wall' : null;
+  }
+  if (b!.onWater) return 'water';
+  if (!stack && swaps(t, thing, lvl)) return null;
+  if (lvl >= LIMITS.stack) return 'full';
+  if (laid(t) && (lvl === n || lvl === n - 1)) return 'laid'; // a block on it would lift the path out of the ground
+  if (solidAt(t, lvl)) return 'filled';
+  if (t.i && lvl < height(t) + room(t.i)) return 'item'; // a thing keeps its room
+  const holds = solidAt(t, lvl - 1) || solidAt(t, lvl + 1)
+    || DIRS.some(([dx, dy]) => solidAt(at(is, x + dx, y + dy), lvl));
+  return holds ? null : 'air';
 }
 
-/** Why the top thing on (x, y) cannot be removed, or null. Water stays: a land tile keeps its bottom block. */
-export function removeDeny(is: Island, x: number, y: number): Deny | null {
+/**
+ * Why the thing on (x, y) cannot be removed, or null. With a level, that block; without, the top thing: the item, else the
+ * top block. Water stays: a land tile keeps its bottom block, and nothing under a thing is taken from under it.
+ */
+export function removeDeny(is: Island, x: number, y: number, z?: number): Deny | null {
   const t = at(is, x, y);
   if (!t) return 'out';
-  if (t.i) return item(t.i)?.fixed ? 'fixed' : null;
-  if (isWater(t)) return 'empty';
-  if (height(t) === 1 && !block(top(t))?.onWater) return 'bottom';
+  if (z === undefined) {
+    if (t.i) return item(t.i)?.fixed ? 'fixed' : null;
+    z = t.b.length - 1;
+  }
+  if (isWater(t) || z >= t.b.length || t.b[z] === AIR) return 'empty';
+  if (z === 0) return t.b.length === 1 && block(t.b[0])?.onWater ? null : 'bottom';
+  if (t.i && z < run(t)) return 'item';
   return null;
 }
 
-/** Applies a place that placeDeny allowed. */
-export function place(is: Island, x: number, y: number, thing: string) {
+/**
+ * Applies a place that placeDeny allowed, at level z (by default on top). `stack` puts a block there even where it would
+ * paint the ground (an undone remove). Gaps under a block in the air fill with AIR.
+ */
+export function place(is: Island, x: number, y: number, thing: string, z?: number, stack = false) {
   const t = at(is, x, y)!;
   if (thing === WATER) t.b = [];
-  else if (block(thing)) t.b.push(thing);
-  else t.i = thing;
+  else if (!block(thing)) t.i = thing;
+  else {
+    const lvl = z ?? t.b.length;
+    if (!stack && swaps(t, thing, lvl)) t.b[lvl - 1] = thing;
+    else {
+      while (t.b.length < lvl) t.b.push(AIR);
+      t.b[lvl] = thing;
+    }
+  }
 }
 
-/** Removes the top thing and returns its name. */
-export function remove(is: Island, x: number, y: number): string {
+/** Removes a block (at level z, else the top thing) and returns its name. A block taken from the middle leaves a gap. */
+export function remove(is: Island, x: number, y: number, z?: number): string {
   const t = at(is, x, y)!;
-  if (t.i) {
+  if (z === undefined && t.i) {
     const name = t.i;
     delete t.i;
     return name;
   }
-  return t.b.pop()!;
+  const k = z ?? t.b.length - 1;
+  const name = t.b[k];
+  t.b[k] = AIR;
+  while (t.b.length && t.b[t.b.length - 1] === AIR) t.b.pop();
+  return name;
 }
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -257,7 +345,8 @@ export function generate(seed: number, size: Size, name: string, id: string): Is
   }
   const is: Island = { id, name, size, w, tiles, plots: [], progress: {}, unlocked: [], bags: {} };
 
-  // six plot sites, two rows of three around a central street with the notice board
+  // six flat, empty patches of grass in two rows around a street with the notice board: good spots for homes.
+  // They are also the six plot slots, unowned until a player makes a home, which can be on any flat, empty grass.
   const rowW = 3 * S + 2 * colGap;
   const x0 = Math.round(c - rowW / 2);
   const y0 = Math.round(c - rowGap / 2) - S;
@@ -309,7 +398,7 @@ export function generate(seed: number, size: Size, name: string, id: string): Is
     }
   }
 
-  // flat plot sites and a path street with the notice board in the middle
+  // the flat patches and a path street with the notice board in the middle
   for (const p of is.plots) for (let y = p.y; y < p.y + S; y++) for (let x = p.x; x < p.x + S; x++) at(is, x, y)!.b = ['grass'];
   for (let y = y0 + S; y < y0 + S + rowGap; y++) for (let x = x0; x < x0 + rowW; x++) at(is, x, y)!.b = ['grass'];
   const cx = Math.floor(c), cy = y0 + S + Math.floor(rowGap / 2);

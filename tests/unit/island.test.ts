@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCKS, ITEMS, LIMITS, SIZES } from '../../shared/content.ts';
 import {
-  at, boardAt, canBuildAt, canStep, EXIT, findPath, generate, gridOf, height, isShared, isWater, newRoom, place, placeDeny, remove,
-  removeDeny, walkable, wallLine, type Island,
+  at, boardAt, canBuildAt, canStep, EXIT, findPath, generate, gridOf, headroom, height, isShared, isWater, laid, newRoom, place, placeDeny, remove,
+  plotAt, removeDeny, siteDeny, siteNear, walkable, wallLine, type Island,
 } from '../../shared/island.ts';
 
 const ID = '0123456789abcdef0123456789abcdef';
@@ -23,11 +23,13 @@ describe('generation', () => {
     expect(island(42).tiles).not.toEqual(island(43).tiles);
   });
 
-  it.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('makes a %s island with six flat plot sites and a notice board', (size) => {
+  it.each(Object.keys(SIZES) as (keyof typeof SIZES)[])('makes a %s island with six flat, empty patches for homes and a notice board', (size) => {
     const is = island(3, size);
     expect(is.w).toBe(SIZES[size].grid);
-    expect(is.plots).toHaveLength(6);
+    expect(is.plots).toHaveLength(6); // the six plot slots, unowned: no plot is on the land yet
+    expect(is.tiles.every((_, i) => plotAt(is, i % is.w, (i / is.w) | 0) < 0)).toBe(true);
     for (const p of is.plots) {
+      expect(siteDeny(is, p.x, p.y)).toBeNull();
       for (let y = p.y; y < p.y + LIMITS.plotSize; y++) for (let x = p.x; x < p.x + LIMITS.plotSize; x++) {
         expect(at(is, x, y)).toEqual({ b: ['grass'] });
       }
@@ -52,9 +54,10 @@ describe('generation', () => {
     }
   });
 
-  it('ships the first version\'s 7 blocks and 6 kinds of item, plus room wall, floor, the door, the lantern and game parts', () => {
-    expect(BLOCKS.map((b) => b.name)).toEqual(['grass', 'sand', 'stone', 'path', 'wood', 'roof', 'bridge', 'wall', 'floor']);
-    expect(new Set(ITEMS.filter((i) => !i.fixed && !i.rare).map((i) => i.group ?? i.name)).size).toBe(9); // game parts count as one
+  it('ships the first version\'s 7 blocks and 6 kinds of item, plus room wall, floor, the door, the lantern, game parts and what requests unlock', () => {
+    expect(BLOCKS.filter((b) => !b.unlock).map((b) => b.name)).toEqual(['grass', 'sand', 'stone', 'path', 'wood', 'roof', 'window', 'bridge', 'wall', 'floor']);
+    expect(BLOCKS.filter((b) => b.unlock).map((b) => b.name)).toEqual(['hedge', 'brick', 'carpet', 'marble']);
+    expect(new Set(ITEMS.filter((i) => !i.fixed && !i.rare).map((i) => i.group ?? i.name)).size).toBe(10); // game parts count as one
   });
 });
 
@@ -93,14 +96,35 @@ describe('walking', () => {
 });
 
 describe('building', () => {
-  it('stacks up to 6 blocks', () => {
+  it('stacks up to 256 blocks', () => {
     const is = flat();
-    for (let i = 1; i < 6; i++) {
+    for (let i = 1; i < 256; i++) {
       expect(placeDeny(is, 0, 5, 'stone')).toBeNull();
       place(is, 0, 5, 'stone');
     }
-    expect(height(at(is, 0, 5)!)).toBe(6);
+    expect(height(at(is, 0, 5)!)).toBe(256);
+    expect(LIMITS.stack).toBe(256);
     expect(placeDeny(is, 0, 5, 'stone')).toBe('full');
+  });
+
+  it('lays a path into grass or sand, flush with the ground, and gives the ground back when it is taken up', () => {
+    const is = flat();
+    const t = at(is, 2, 2)!;
+    place(is, 2, 2, 'path');
+    expect(t.b).toEqual(['grass', 'path']);
+    expect(laid(t)).toBe(true);
+    expect(height(t)).toBe(1);
+    expect(canStep(at(is, 3, 2)!, t)).toBe(true);
+    expect(placeDeny(is, 2, 2, 'wood')).toBe('laid'); // building on it would lift the path out of the ground
+    expect(placeDeny(is, 2, 2, 'flower')).toBeNull(); // items stand on it
+    expect(removeDeny(is, 2, 2)).toBeNull();
+    expect(remove(is, 2, 2)).toBe('path');
+    expect(t.b).toEqual(['grass']);
+    at(is, 4, 4)!.b = ['sand', 'path'];
+    expect(height(at(is, 4, 4)!)).toBe(1);
+    at(is, 5, 5)!.b = ['grass', 'stone', 'path']; // on anything else a path is a block like any other
+    expect(laid(at(is, 5, 5)!)).toBe(false);
+    expect(height(at(is, 5, 5)!)).toBe(3);
   });
 
   it('puts blocks but no items on water, and nothing on bridges', () => {
@@ -130,6 +154,79 @@ describe('building', () => {
     expect(walkable(at(is, 5, 4))).toBe(false);
     at(is, 5, 4)!.i = 'gate-open';
     expect(walkable(at(is, 5, 4))).toBe(true);
+  });
+
+  it('builds overhangs: a block in the air holds on to another, and there is room to walk under it', () => {
+    const is = flat();
+    for (let k = 0; k < 3; k++) place(is, 4, 4, 'wood'); // a wall three high: wood at levels 1 to 3
+    expect(placeDeny(is, 5, 4, 'roof', 4)).toBe('air'); // nothing beside it at level 4
+    expect(placeDeny(is, 4, 4, 'roof', 2)).toBe('filled');
+    place(is, 5, 4, 'roof', 3); // beside the wall's top block
+    expect(at(is, 5, 4)!.b).toEqual(['grass', 'air', 'air', 'roof']);
+    expect([height(at(is, 5, 4)!), headroom(at(is, 5, 4)!)]).toEqual([1, 2]);
+    expect(walkable(at(is, 5, 4))).toBe(true); // two blocks of room: people walk under it
+    expect(findPath(is, [6, 4], [5, 4])).toEqual([[5, 4]]);
+    expect(placeDeny(is, 6, 4, 'roof', 3)).toBeNull(); // holds on to the roof beside it
+    expect(placeDeny(is, 5, 4, 'flower', 4)).toBe('hang'); // things stand on the ground, not on the roof
+    expect(placeDeny(is, 5, 4, 'flower')).toBeNull();
+    expect(placeDeny(is, 5, 4, 'tree')).toBe('low'); // a tree needs three blocks of room
+    place(is, 5, 4, 'flower');
+    expect(placeDeny(is, 5, 4, 'wood', 1)).toBe('item'); // the flower keeps its room
+    place(is, 6, 4, 'roof', 2); // one block up: too low to walk under
+    expect(walkable(at(is, 6, 4))).toBe(false);
+    // taking a block from the middle leaves a gap; from the top, the gap under it goes too
+    expect(removeDeny(is, 4, 4, 2)).toBeNull();
+    expect(remove(is, 4, 4, 2)).toBe('wood');
+    expect(at(is, 4, 4)!.b).toEqual(['grass', 'wood', 'air', 'wood']);
+    expect(removeDeny(is, 4, 4, 0)).toBe('bottom');
+    expect(removeDeny(is, 4, 4, 2)).toBe('empty');
+    remove(is, 6, 4, 2);
+    expect(at(is, 6, 4)!.b).toEqual(['grass']);
+    // a path laid under a porch roof is only the ground's top face: the room under the roof stays two blocks
+    place(is, 6, 4, 'roof', 3);
+    expect(placeDeny(is, 6, 4, 'path', 1)).toBeNull();
+    place(is, 6, 4, 'path', 1);
+    expect(at(is, 6, 4)!.b).toEqual(['grass', 'path', 'air', 'roof']);
+    expect(headroom(at(is, 6, 4)!)).toBe(2);
+    expect(walkable(at(is, 6, 4))).toBe(true);
+    expect(placeDeny(is, 6, 4, 'sofa')).toBeNull();
+    // ground under a roof is still painted, and a door stands under a lintel
+    place(is, 5, 4, 'sand', 1);
+    expect(at(is, 5, 4)!.b).toEqual(['sand', 'air', 'air', 'roof']);
+    for (const x of [7, 9]) for (let k = 0; k < 3; k++) place(is, x, 8, 'stone');
+    place(is, 8, 8, 'stone', 3);
+    expect(placeDeny(is, 8, 8, 'door')).toBeNull();
+    at(is, 8, 7)!.b = ['grass', 'wood'];
+    at(is, 8, 7)!.i = 'flower';
+    expect(removeDeny(is, 8, 7, 1)).toBe('item'); // nothing comes out from under a thing
+  });
+
+  it('paints ground over other ground in one go, and stacks it on its own kind', () => {
+    const is = flat();
+    is.unlocked.push('marble');
+    place(is, 4, 4, 'sand');
+    expect(at(is, 4, 4)!.b).toEqual(['sand']); // grass turned into sand
+    place(is, 4, 4, 'sand');
+    expect(at(is, 4, 4)!.b).toEqual(['sand', 'sand']); // on sand, sand builds up
+    place(is, 4, 4, 'grass');
+    expect(at(is, 4, 4)!.b).toEqual(['sand', 'grass']); // the top of a hill is painted too
+    place(is, 5, 5, 'wood');
+    expect(at(is, 5, 5)!.b).toEqual(['grass', 'wood']); // other blocks stack as ever
+    place(is, 5, 5, 'sand');
+    expect(at(is, 5, 5)!.b).toEqual(['grass', 'wood', 'sand']);
+    at(is, 6, 6)!.b = Array(LIMITS.stack).fill('grass');
+    expect(placeDeny(is, 6, 6, 'grass')).toBe('full');
+    expect(placeDeny(is, 6, 6, 'sand')).toBeNull(); // painting adds no height
+    at(is, 8, 8)!.b = ['path']; // the board's plaza: a bottom block is ground whatever it is made of
+    place(is, 8, 8, 'sand');
+    expect(at(is, 8, 8)!.b).toEqual(['sand']);
+    at(is, 8, 8)!.b = ['stone', 'grass'];
+    place(is, 8, 8, 'stone');
+    expect(at(is, 8, 8)!.b).toEqual(['stone', 'grass', 'stone']); // stone is a building block: it stacks
+    at(is, 7, 7)!.b = ['floor'];
+    place(is, 7, 7, 'marble');
+    place(is, 7, 7, 'carpet');
+    expect(laid(at(is, 7, 7)!)).toBe(true); // a carpet lies in marble as in a floor
   });
 
   it('turns a tile with one block into water, fills water with a block, and keeps the sea around the island', () => {
@@ -172,8 +269,9 @@ describe('building', () => {
     expect(removeDeny(is, 8, 8)).toBe('fixed');
   });
 
-  it('protects claimed plots; free sites are shared land', () => {
+  it('protects plots; an unowned slot is no land at all, so it is shared', () => {
     const is = flat();
+    expect(plotAt(is, 1, 1)).toBe(-1);
     expect(isShared(is, 1, 1)).toBe(true);
     expect(canBuildAt(is, 1, 1, 'someone')).toBe(true);
     is.plots[0].owner = { fp: 'owner', name: 'Mika', motto: '' };
@@ -183,6 +281,40 @@ describe('building', () => {
     is.plots[0].friends.push('friend');
     expect(canBuildAt(is, 1, 1, 'friend')).toBe(true);
     expect(canBuildAt(is, 7, 7, 'anyone')).toBe(true);
+  });
+
+  it('makes a home only on flat, empty grass that is on no plot, and finds one around where I stand', () => {
+    const is = flat(14);
+    expect(siteDeny(is, 6, 6)).toBeNull();
+    expect(siteDeny(is, 9, 9)).toBe('site'); // runs off the island
+    is.plots[0].owner = { fp: 'owner', name: 'Mika', motto: '' };
+    expect(siteDeny(is, 3, 3)).toBe('taken'); // overlaps the plot at 0,0
+    expect(siteNear(is, 7, 7)).toEqual([6, 5]); // as near the middle as it goes beside the plot
+    at(is, 8, 8)!.i = 'tree';
+    expect(siteDeny(is, 6, 6)).toBe('site');
+    at(is, 8, 8)!.i = undefined;
+    at(is, 8, 8)!.b = ['grass', 'stone'];
+    expect(siteDeny(is, 6, 6)).toBe('site');
+    at(is, 8, 8)!.b = ['sand'];
+    expect(siteDeny(is, 6, 6)).toBe('site');
+    at(is, 8, 8)!.b = [];
+    expect(siteDeny(is, 6, 6)).toBe('site');
+    const [sx, sy] = siteNear(is, 7, 7)!; // another square with 7,7 in it, clear of the water and the plot
+    expect(siteDeny(is, sx, sy)).toBeNull();
+    expect(8 < sx || 8 > sx + 5 || 8 < sy || 8 > sy + 5).toBe(true);
+    for (let y = 0; y < 14; y++) for (let x = 0; x < 14; x++) if (Math.max(Math.abs(x - 7), Math.abs(y - 7)) < 6) at(is, x, y)!.i = 'flower';
+    expect(siteNear(is, 7, 7)).toBeNull();
+  });
+
+  it('lays a carpet into a room floor, and keeps marble and the other request blocks locked until unlocked', () => {
+    const r = gridOf({ ...flat(), plots: [{ x: 0, y: 0, friends: [], pet: null, room: newRoom() }] }, 0);
+    expect(placeDeny(r, 3, 3, 'carpet')).toBe('locked');
+    r.unlocked.push('carpet');
+    place(r, 3, 3, 'carpet');
+    expect(laid(at(r, 3, 3)!)).toBe(true);
+    expect(height(at(r, 3, 3)!)).toBe(1);
+    expect(placeDeny(r, 3, 3, 'wall')).toBe('laid');
+    expect(placeDeny(r, 4, 4, 'marble')).toBe('locked');
   });
 });
 
@@ -198,6 +330,8 @@ describe('doors and rooms', () => {
     at(is, 5, 5)!.b.push('stone'); // now the door would stand above the walls
     expect(placeDeny(is, 5, 5, 'door')).toBe('wall');
     at(is, 5, 5)!.b.pop();
+    at(is, 6, 5)!.b = ['grass', 'window'];
+    expect(placeDeny(is, 5, 5, 'door')).toBeNull(); // a window is a wall too
     at(is, 6, 5)!.b = ['grass', 'roof'];
     expect(placeDeny(is, 5, 5, 'door')).toBe('wall'); // roof is not a wall
     at(is, 5, 4)!.b.push('stone');

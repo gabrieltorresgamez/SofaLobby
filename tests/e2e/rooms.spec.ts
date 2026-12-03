@@ -29,10 +29,10 @@ test('a house door leads to its owner\'s room: doorbell, privacy, lock, sending 
   await joinIsland(ben.page, code);
   await joinIsland(cleo.page, code);
 
-  // Ana claims plot 0 and builds a wall two wood blocks high with a gap
+  // Ana makes a home on the first flat patch and builds a wall two wood blocks high with a gap
   const plot = (await island(ana.page)).plots[0];
   const door: [number, number] = [plot.x + 2, plot.y + 3];
-  await send(ana.page, { type: 'claim', plot: 0 });
+  await send(ana.page, { type: 'claim', x: plot.x, y: plot.y });
   for (const dx of [-1, 1]) for (let i = 0; i < 2; i++) await send(ana.page, { type: 'place', x: door[0] + dx, y: door[1], thing: 'wood' });
   await expect.poll(() => tileAt(ana.page, door[0] + 1, door[1])).toEqual({ b: ['grass', 'wood', 'wood'] });
 

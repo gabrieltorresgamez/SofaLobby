@@ -34,6 +34,7 @@ describe('save file', () => {
     const s = toSave(is());
     expect(fromSave({ ...s, version: 99 })).toMatch(/newer version/);
     expect(fromSave({ ...s, version: 0 })).toMatch(/version/);
+    expect(fromSave({ ...s, version: 4 })).toEqual(fromSave(s)); // version 4 had no gaps, and reads as it is
     expect(fromSave({ hello: 1 })).toMatch(/isn't a Sofa Lobby save/);
     expect(fromSave(null)).toMatch(/isn't a Sofa Lobby save/);
   });
@@ -47,8 +48,13 @@ describe('save file', () => {
     };
     expect(bad((c) => { c.island.tiles[0] = 'lava'; })).toMatch(/damaged/);
     expect(bad((c) => { c.island.tiles[0] = 'grass|dragon'; })).toMatch(/damaged/);
-    expect(bad((c) => { c.island.tiles[0] = 'grass,grass,grass,grass,grass,grass,grass'; })).toMatch(/damaged/);
+    expect(bad((c) => { c.island.tiles[0] = 'grass,stone*256'; })).toMatch(/damaged/); // 257 blocks
+    expect(bad((c) => { c.island.tiles[0] = 'stone*0'; })).toMatch(/damaged/);
+    expect(bad((c) => { c.island.tiles[0] = 'stone*2*2'; })).toMatch(/damaged/);
+    expect(bad((c) => { c.island.tiles[0] = 'stone*x'; })).toMatch(/damaged/);
     expect(bad((c) => { c.island.tiles[0] = 'bridge,grass'; })).toMatch(/damaged/);
+    expect(bad((c) => { c.island.tiles[0] = 'air,grass'; })).toMatch(/damaged/); // a gap is never first or last
+    expect(bad((c) => { c.island.tiles[0] = 'grass,air'; })).toMatch(/damaged/);
     expect(bad((c) => { c.island.tiles.pop(); })).toMatch(/tile count/);
     expect(bad((c) => { c.island.size = 'huge' as 'small'; })).toMatch(/size/);
     expect(bad((c) => { c.island.plots[0].owner!.fp = 'nope'; })).toMatch(/owner/);
@@ -58,6 +64,21 @@ describe('save file', () => {
     expect(bad((c) => { c.island.progress = { flowers: -1 }; })).toMatch(/progress/);
     expect(bad((c) => { c.island.id = '../etc'; })).toMatch(/id/);
     expect(bad((c) => { c.island.tiles = c.island.tiles.map((t) => t.replace('|board', '')); })).toMatch(/notice board/);
+  });
+
+  it('packs runs of a block, so a tower 256 high stays short, and still reads version 3 tiles written out', () => {
+    const a = is();
+    a.tiles[0] = { b: ['grass', ...Array(250).fill('stone'), 'wood', 'wood', 'roof'], i: 'flower' };
+    const s = toSave(a);
+    expect(s.island.tiles[0]).toBe('grass,stone*250,wood*2,roof|flower');
+    expect((fromSave(JSON.parse(JSON.stringify(s))) as Island).tiles[0]).toEqual(a.tiles[0]);
+    a.tiles[1] = { b: ['grass', 'air', 'air', 'roof'] }; // an overhang keeps its gap
+    expect((fromSave(JSON.parse(JSON.stringify(toSave(a)))) as Island).tiles[1]).toEqual(a.tiles[1]);
+    expect(toSave(a).island.tiles[1]).toBe('grass,air*2,roof');
+    const v3 = structuredClone(toSave(is()));
+    v3.version = 3;
+    v3.island.tiles[1] = 'grass,wood,wood,wood';
+    expect((fromSave(v3) as Island).tiles[1].b).toEqual(['grass', 'wood', 'wood', 'wood']);
   });
 
   it('loads version 2 files, whose pets were a yes or no, as orange dogs', () => {

@@ -132,14 +132,16 @@ test.describe('version 1.0 sessions', () => {
     expect(await page.evaluate(() => (window as any).__sofa.S.cursor)).toEqual([tx, ty]);
     await kb.press('Space');
     await expect.poll(() => tileAt(page, tx, ty)).toEqual({ b: ['grass', 'path'] });
+    // the path lies in the grass: nothing goes on it until it is taken up
     await kb.press('Space');
-    await expect.poll(() => tileAt(page, tx, ty)).toEqual({ b: ['grass', 'path', 'path'] });
+    await expect(page.locator('#toast')).toHaveText('That lies flat in the ground. Take it up first, then build there.');
+    expect(await tileAt(page, tx, ty)).toEqual({ b: ['grass', 'path'] });
     await kb.press('Delete');
-    await expect.poll(() => tileAt(page, tx, ty)).toEqual({ b: ['grass', 'path'] });
+    await expect.poll(() => tileAt(page, tx, ty)).toEqual({ b: ['grass'] });
     await kb.press('Control+z');
-    await expect.poll(() => tileAt(page, tx, ty)).toEqual({ b: ['grass', 'path', 'path'] });
-    await kb.press('Meta+z');
     await expect.poll(() => tileAt(page, tx, ty)).toEqual({ b: ['grass', 'path'] });
+    await kb.press('Meta+z');
+    await expect.poll(() => tileAt(page, tx, ty)).toEqual({ b: ['grass'] });
 
     // chat: Enter opens it, shortcuts are off while typing, Escape leaves it
     await kb.press('Enter');

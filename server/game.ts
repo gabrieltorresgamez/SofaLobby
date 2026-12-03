@@ -2,9 +2,10 @@
 // each message is parsed, rate limited, stamped with its sender and checked against the rules.
 
 import { createHash, randomBytes } from 'node:crypto';
-import { ASKS, BAG_MAX, item, LIMITS, RARES, REQUESTS, requestMatches, VILLAGERS, WATER, WISHES, type Size } from '../shared/content.ts';
+import { AIR, ASKS, BAG_MAX, item, LIMITS, RARES, REQUESTS, requestMatches, requestOpen, VILLAGERS, WATER, WISHES, type Size } from '../shared/content.ts';
 import {
-  at, base, canBuildAt, canStep, EXIT, findPath, generate, gridOf, height, isShared, placeDeny, place, plotAt, remove, removeDeny, spawnTile, top, type Island, type Plot,
+  at, base, canBuildAt, canStep, EXIT, findPath, generate, gridOf, isShared, newRoom, placeDeny, place, plotAt, remove, removeDeny, run, siteDeny, spawnTile, swaps,
+  type Island, type Plot,
 } from '../shared/island.ts';
 import { parse, type Char, type ClientMsg, type FailReason, type PlayerView, type ServerMsg, type Villager } from '../shared/protocol.ts';
 import { fromSave, toSave } from '../shared/save.ts';
@@ -27,7 +28,8 @@ const DEFAULTS: Settings = {
 
 export interface Conn { send(text: string): void; close(): void }
 
-interface Undo { kind: 'place' | 'remove'; room: number; x: number; y: number; thing: string }
+// z: the block's level (none for a thing); swap: ground painted over `was`; above: what was on the placed block then
+interface Undo { kind: 'place' | 'remove' | 'swap'; room: number; x: number; y: number; thing: string; z?: number; was?: string; above?: string }
 
 interface Player {
   id: string;
@@ -43,6 +45,7 @@ interface Player {
   noBuild: boolean;
   lastActive: number;
   undo: Undo[];
+  danced?: number; // when they last danced, for dancing together
 }
 
 const near = (p: Player, x: number, y: number) => Math.abs(p.x - x) + Math.abs(p.y - y) === 1;
@@ -342,7 +345,8 @@ export class Game {
         const path = findPath(g, [p.x, p.y], [m.x, m.y], { blocked: (x, y) => this.occupied(x, y, p.room, p) });
         if (!path) return this.deny(p, 'blocked', { x: m.x, y: m.y });
         this.moveTo(p, m.x, m.y, false);
-        if (top(at(g, m.x, m.y)!) === 'sand') this.petWish(p, { event: 'sand' });
+        const ground = at(g, m.x, m.y)!;
+        if (ground.b[run(ground) - 1] === 'sand') this.petWish(p, { event: 'sand' });
         if (path.length) this.teleport(p);
         return;
       }
@@ -405,25 +409,26 @@ export class Game {
         if (!this.mayBuild(p, p.room, m.x, m.y)) return;
         const t = at(g, m.x, m.y)!;
         if (m.type === 'place') {
-          const why = placeDeny(g, m.x, m.y, m.thing);
+          const why = placeDeny(g, m.x, m.y, m.thing, m.z);
           if (why) return this.deny(p, why, { x: m.x, y: m.y });
-          const was = top(t);
+          const lvl = m.z ?? t.b.length, swap = swaps(t, m.thing, lvl), was = t.b[m.thing === WATER ? 0 : lvl - 1];
           if (item(m.thing)?.rare && !this.takeRare(p, p.room, m.x, m.y, m.thing)) return;
-          place(g, m.x, m.y, m.thing);
-          // turning land into water is undone by putting its block back
-          this.pushUndo(p, m.thing === WATER
-            ? { kind: 'remove', room: p.room, x: m.x, y: m.y, thing: was }
-            : { kind: 'place', room: p.room, x: m.x, y: m.y, thing: m.thing });
+          place(g, m.x, m.y, m.thing, m.z);
+          // turning land into water is undone by putting its block back; painted ground by painting the old one back
+          const u = { room: p.room, x: m.x, y: m.y };
+          this.pushUndo(p, m.thing === WATER ? { ...u, kind: 'remove', thing: was, z: 0 }
+            : item(m.thing) ? { ...u, kind: 'place', thing: m.thing }
+              : swap ? { ...u, kind: 'swap', thing: m.thing, z: lvl - 1, was } : { ...u, kind: 'place', thing: m.thing, z: lvl, above: t.b[lvl + 1] ?? AIR });
           this.tileChanged(p, p.room, m.x, m.y);
           this.petWish(p, { place: m.thing });
-          return this.progress({ place: m.thing, shared: p.room < 0 && isShared(is, m.x, m.y) });
+          return this.progress({ place: m.thing, shared: p.room < 0 && isShared(is, m.x, m.y), room: p.room >= 0 });
         }
-        const why = removeDeny(g, m.x, m.y);
+        const why = removeDeny(g, m.x, m.y, m.z);
         if (why) return this.deny(p, why, { x: m.x, y: m.y });
-        const thing = t.i ?? top(t);
-        remove(g, m.x, m.y);
+        const z = m.z ?? (t.i ? undefined : t.b.length - 1);
+        const thing = remove(g, m.x, m.y, m.z);
         this.giveRare(p, p.room, m.x, m.y, thing);
-        this.pushUndo(p, { kind: 'remove', room: p.room, x: m.x, y: m.y, thing });
+        this.pushUndo(p, { kind: 'remove', room: p.room, x: m.x, y: m.y, thing, z });
         return this.tileChanged(p, p.room, m.x, m.y);
       }
       case 'undo': {
@@ -432,15 +437,20 @@ export class Game {
         if (!this.mayBuild(p, u.room, u.x, u.y)) return;
         const ug = gridOf(is, u.room);
         const t = at(ug, u.x, u.y)!;
-        if (u.kind === 'place') {
-          if (base(t.i ?? top(t)) !== u.thing) return this.deny(p, 'undo');
-          if (!removeDeny(ug, u.x, u.y)) this.giveRare(p, u.room, u.x, u.y, remove(ug, u.x, u.y));
-          else if (!t.i && height(t) === 1 && !placeDeny(ug, u.x, u.y, WATER)) place(ug, u.x, u.y, WATER); // it filled water
+        if (u.kind === 'swap') {
+          if (t.b[u.z!] !== u.thing) return this.deny(p, 'undo');
+          t.b[u.z!] = u.was!;
+        } else if (u.kind === 'place') {
+          if ((u.z === undefined ? base(t.i ?? '') : t.b[u.z]) !== u.thing) return this.deny(p, 'undo');
+          if (u.z !== undefined && (t.b[u.z + 1] ?? AIR) !== (u.above ?? AIR)) return this.deny(p, 'undo'); // someone built on it since
+          if (!removeDeny(ug, u.x, u.y, u.z)) this.giveRare(p, u.room, u.x, u.y, remove(ug, u.x, u.y, u.z));
+          else if (u.z === 0 && t.b.length === 1 && !placeDeny(ug, u.x, u.y, WATER)) place(ug, u.x, u.y, WATER); // it filled water
           else return this.deny(p, 'undo');
         } else {
-          if (placeDeny(ug, u.x, u.y, u.thing)) return this.deny(p, 'undo');
+          // back where it was taken from: at its level, not painted over the ground
+          if (placeDeny(ug, u.x, u.y, u.thing, u.z, true)) return this.deny(p, 'undo');
           if (item(u.thing)?.rare && !this.takeRare(p, u.room, u.x, u.y, u.thing)) return;
-          place(ug, u.x, u.y, u.thing);
+          place(ug, u.x, u.y, u.thing, u.z, true);
         }
         return this.tileChanged(p, u.room, u.x, u.y);
       }
@@ -498,9 +508,16 @@ export class Game {
       }
       case 'typing':
         return this.broadcast({ type: 'typing', id: p.id, on: m.on }, (q) => q !== p && this.hears(p, q));
-      case 'act':
+      case 'act': {
         this.broadcast({ type: 'act', id: p.id, kind: m.kind }, (q) => p.room < 0 || q.room === p.room);
+        if (m.kind === 'dance') {
+          // dancing together: someone in earshot danced in the last 5 seconds
+          const now = this.lobby.now();
+          if ([...this.players.values()].some((q) => q !== p && q.danced !== undefined && now - q.danced < 5000 && this.hears(p, q))) this.progress({ event: 'dance-together' });
+          p.danced = now;
+        }
         return this.petWish(p, { event: m.kind });
+      }
       case 'char': {
         if ([...this.players.values()].some((q) => q !== p && sameName(q.char.name, m.char.name))) return this.deny(p, 'name');
         p.char = m.char;
@@ -512,11 +529,15 @@ export class Game {
         return this.tellPlayer(p);
       }
       case 'claim': {
-        const plot = is.plots[m.plot];
+        // a home on any flat, empty grass, in the first free one of the six plot slots
         if (this.plotOf(p.fp)) return this.deny(p, 'hasplot');
-        if (plot.owner) return this.deny(p, is.plots.every((pl) => pl.owner) ? 'plots-full' : 'taken');
-        plot.owner = { fp: p.fp, name: p.char.name, motto: p.char.motto };
-        return this.broadcast({ type: 'plots', plots: this.publicPlots() });
+        const i = is.plots.findIndex((pl) => !pl.owner);
+        if (i < 0) return this.deny(p, 'plots-full');
+        const why = siteDeny(is, m.x, m.y);
+        if (why) return this.deny(p, why);
+        is.plots[i] = { x: m.x, y: m.y, friends: [], pet: null, room: newRoom(), owner: { fp: p.fp, name: p.char.name, motto: p.char.motto } };
+        this.broadcast({ type: 'plots', plots: this.publicPlots() });
+        return this.progress({ event: 'home' });
       }
       case 'rights': {
         const plot = this.plotOf(p.fp);
@@ -533,6 +554,33 @@ export class Game {
         if (plot.pet) return this.deny(p, 'pet-has');
         plot.pet = { kind: m.kind, colour: m.colour };
         this.nextWish.set(is.plots.indexOf(plot), this.lobby.now() + this.lobby.cfg.wishMs / 4);
+        return this.broadcast({ type: 'plots', plots: this.publicPlots() });
+      }
+      case 'free': {
+        // the owner gives up their home, or the host frees it. What stands on it becomes shared land.
+        const plot = is.plots[m.plot];
+        if (!plot.owner || (plot.owner.fp !== p.fp && p.fp !== this.hostFp)) return this.deny(p, 'host');
+        // rare items on the plot and in its room go back into the old owner's bag
+        const owner = plot.owner.fp;
+        const back = (g2: Island, x: number, y: number) => {
+          const t = at(g2, x, y)!;
+          if (!t.i || !item(t.i)?.rare) return;
+          this.bagAdd(owner, t.i);
+          delete t.i;
+          return true;
+        };
+        for (let y = plot.y; y < plot.y + LIMITS.plotSize; y++) for (let x = plot.x; x < plot.x + LIMITS.plotSize; x++) {
+          if (back(is, x, y)) this.broadcast({ type: 'tile', x, y, room: -1, tile: at(is, x, y)!, by: p.id });
+        }
+        const rg = gridOf(is, m.plot);
+        for (let i = 0; i < rg.tiles.length; i++) back(rg, i % rg.w, (i / rg.w) | 0);
+        delete plot.owner;
+        plot.friends = [];
+        plot.pet = null;
+        this.nextWish.delete(m.plot);
+        plot.room = newRoom();
+        for (const [id, ring] of this.rings) if (ring.plot === m.plot) this.dropRing(id);
+        for (const q of this.inRoom(m.plot)) this.goOut(q);
         return this.broadcast({ type: 'plots', plots: this.publicPlots() });
       }
     }
@@ -555,37 +603,10 @@ export class Game {
         to.noBuild = m.on;
         return this.tellPlayer(to);
       }
-      case 'free': {
-        const plot = is.plots[m.plot];
-        // rare items on the plot and in its room go back into the old owner's bag
-        if (plot.owner) {
-          const owner = plot.owner.fp;
-          const back = (g2: Island, x: number, y: number) => {
-            const t = at(g2, x, y)!;
-            if (!t.i || !item(t.i)?.rare) return;
-            this.bagAdd(owner, t.i);
-            delete t.i;
-            return true;
-          };
-          for (let y = plot.y; y < plot.y + LIMITS.plotSize; y++) for (let x = plot.x; x < plot.x + LIMITS.plotSize; x++) {
-            if (back(is, x, y)) this.broadcast({ type: 'tile', x, y, room: -1, tile: at(is, x, y)!, by: p.id });
-          }
-          const rg = gridOf(is, m.plot);
-          for (let i = 0; i < rg.tiles.length; i++) back(rg, i % rg.w, (i / rg.w) | 0);
-        }
-        delete plot.owner;
-        plot.friends = [];
-        plot.pet = null;
-        this.nextWish.delete(m.plot);
-        plot.room.door = 'bell';
-        for (const [id, ring] of this.rings) if (ring.plot === m.plot) this.dropRing(id);
-        for (const q of this.inRoom(m.plot)) this.goOut(q);
-        return this.broadcast({ type: 'plots', plots: this.publicPlots() });
-      }
       case 'hand': {
         const plot = is.plots[m.plot];
         const to = this.players.get(m.id);
-        if (!to || this.plotOf(to.fp)) return this.deny(p, 'hand');
+        if (!plot.owner || !to || this.plotOf(to.fp)) return this.deny(p, 'hand'); // a free slot is no land to hand over
         plot.owner = { fp: to.fp, name: to.char.name, motto: to.char.motto };
         return this.broadcast({ type: 'plots', plots: this.publicPlots() });
       }
@@ -745,6 +766,7 @@ export class Game {
     p.room = r;
     this.send(p, { type: 'room', room: r, tiles: g.tiles, players: this.inRoom(r).filter((q) => q !== p).map((q) => this.view(q, p)) });
     this.moveTo(p, x, y, false, true);
+    if (this.inRoom(r).length >= 2) this.progress({ event: 'visit' });
   }
 
   /** Back onto the island, where the player stood before going in. */
@@ -824,18 +846,22 @@ export class Game {
     this.broadcast({ type: 'plots', plots: this.publicPlots() });
   }
 
-  progress(ev: { place?: string; shared?: boolean; event?: string }) {
+  progress(ev: { place?: string; shared?: boolean; room?: boolean; event?: string }) {
     const is = this.island;
     let changed = false;
     let done: string | undefined;
     for (const r of REQUESTS) {
       const n = is.progress[r.id] ?? 0;
-      if (n >= r.goal || !requestMatches(r, ev)) continue;
+      if (n >= r.goal || !requestOpen(r, is.progress) || !requestMatches(r, ev)) continue;
       is.progress[r.id] = n + 1;
       changed = true;
       if (n + 1 >= r.goal) {
         done = r.id;
         for (const u of r.unlocks) if (!is.unlocked.includes(u)) is.unlocked.push(u);
+        if (r.rare) for (const q of this.players.values()) {
+          this.bagAdd(q.fp, r.rare);
+          this.send(q, { type: 'gift', item: r.rare, from: 'The island' });
+        }
       }
     }
     if (changed) this.broadcast({ type: 'requests', progress: is.progress, unlocked: is.unlocked, done });

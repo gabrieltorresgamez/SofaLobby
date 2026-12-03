@@ -60,6 +60,8 @@ test.describe('motion', () => {
       await expect.poll(() => tileAt(page, bx, by)).toEqual({ b: ['grass', 'wood'] });
       await page.getByRole('button', { name: 'More' }).click();
       const drawer = await page.locator('#drawer').evaluate((e) => getComputedStyle(e).transitionProperty);
+      // a golden gift, as the server sends it
+      await page.evaluate(() => (window as any).__sofa.S.ws.onmessage({ data: JSON.stringify({ type: 'gift', item: 'golden-lantern', from: 'The island' }) }));
       const result = {
         motions: await page.evaluate(() => (window as any).__sofa.R.motions as string[]),
         hops: await page.evaluate(() => (window as any).__hops as number),
@@ -70,12 +72,13 @@ test.describe('motion', () => {
       return result;
     };
     const normal = await run(false);
-    expect(normal.motions).toEqual(expect.arrayContaining(['join-ripple', 'place-drop']));
+    expect(normal.motions).toEqual(expect.arrayContaining(['join-ripple', 'place-drop', 'gift-rise']));
     expect(normal.hops).toBeGreaterThan(0);
     expect(normal.still).toBe(false);
     expect(normal.drawer).toBe('transform');
     const reduced = await run(true);
-    expect(reduced.motions).toEqual(expect.arrayContaining(['join-fade', 'place-fade']));
+    expect(reduced.motions).toEqual(expect.arrayContaining(['join-fade', 'place-fade', 'gift-still']));
+    expect(reduced.motions).not.toContain('gift-rise');
     expect(reduced.motions).not.toContain('join-ripple');
     expect(reduced.motions).not.toContain('place-drop');
     expect(reduced.hops).toBe(0);
