@@ -45,11 +45,11 @@ Decisions already made by this list:
 
 ## World
 
-The world is a block grid of flat-shaded blocks with a dark ink outline, seen from one fixed angled view.
+The world is a block grid of flat-shaded blocks with a dark ink outline, seen from an angled view that turns in quarter turns on the island. Rooms are always seen from the front.
 
 - The island is one shared outdoor world. The host picks its size when creating it.
 - A new island is generated from a random seed: a rounded landmass with a beach, one or two hills, a pond, some trees and flowers, six plot sites and a notice board in the middle.
-- Each player's home is a plot on the island. There are no separate rooms in the first version.
+- Each player's home is a plot on the island, and each plot has one room behind a house door. The first version had no rooms. They were the first feature after 1.0 (see Rooms).
 - The look uses dark outlines and a small colour palette. All designs are original.
 
 | Island size | Grid | Land tiles (estimate) | Suggested players |
@@ -63,9 +63,9 @@ The player numbers are a suggestion shown when creating the island, not a limit.
 How the world is built:
 
 - The world is made of columns, not free 3D. Each tile is a stack of up to 6 blocks with at most one item on top. Caves and overhangs are not possible.
-- Blocks stack: grass, sand, stone, path, wood and roof. A house is built by stacking wood and roof blocks.
-- Water is the lowest level and cannot be placed or removed in the first version. A bridge block is the only block that goes on water.
-- Items stand on top of a stack: tree, flower, sofa, bench, table and fence. A sofa is roof coral and seats one player per tile, and sofas placed side by side join into one long sofa.
+- Blocks stack: grass, sand, stone, path, wood and roof. A house is built by stacking wood and roof blocks. Rooms added a room wall and a floor block.
+- Water is the lowest level. In the first version it could not be placed or removed. Now the Water entry in the build bar turns a tile with one block and no item into water, and any block built on water fills it. Only a bridge goes on water at the edge: the outer ring of the grid stays sea, so the island cannot grow to the border. Rooms have no water. Undo works both ways.
+- Items stand on top of a stack: tree, flower, sofa, bench, table, fence, lantern and door, plus the game parts and rare items in Goals and play. A sofa is roof coral and seats one player per tile, and sofas placed side by side join into one long sofa. A door only goes in a wall: between two wood, stone or room wall blocks at its own height.
 - A character can step one level up or down. Water and items block the way, except flowers and bridges.
 - Each block type has one base colour. Its top, left and right sides are lighter and darker shades of it.
 - On phones the game starts zoomed in, so tiles are large enough to tap, and the player pans around.
@@ -91,10 +91,26 @@ Every player claims one plot on the island as their home, and pets live there.
 - The plot's ground is drawn in a lighter green with a thin dashed line around it, so everyone sees where it is. A plot has no fence.
 - Only the owner and friends they allow can build on a plot. The owner builds their house there from normal blocks and decorates with items.
 - Everyone can walk onto a plot and see it, like a garden in a village.
-- The one pet type is adopted at the notice board once its request is done. It follows its owner around.
+- A pet is adopted at the notice board once its request is done. The owner picks a dog, a cat or a bunny, in one of the six character colours or white. It follows its owner around.
+- Now and then a pet wishes for something: a flower, a rest on a sofa or bench, a walk on the beach, a wave or a dance. The wish shows in a thought bubble over the pet and as a message to the owner. When the owner does it, hearts rise and the pet waits two minutes before the next wish. Wishes are of the moment and are not saved.
 - When an owner is not on the island, their plot stays protected and their pet sleeps on it.
 - The host can free a plot, for example when its owner no longer plays.
-- Rooms inside houses come after version 1.0. A house on a plot then gets a working door.
+- A house on a plot can have a working door into the plot's room (see Rooms).
+
+## Rooms
+
+Every plot has one room, a separate view in the spirit of a Habbo room. Only the players inside see it and hear what is said in it.
+
+- A room is 8 by 8 tiles of floor with two cream back walls. Inside, the owner and friends with building rights build and furnish it like their plot. Visitors cannot build in a room.
+- A door placed in a wall of a house on a claimed plot leads into that plot's room. Tapping the door walks the character up to it and through. A way out on the room's left wall leads back to where the player stood.
+- The owner picks the door in the menu: open (anyone comes in), doorbell (the default) or locked.
+- With the doorbell, a visitor rings and everyone inside sees "Let Mika in" and "Not now". Anyone inside can open. With nobody inside, the visitor is told that nobody is home.
+- The owner and friends with building rights always get in, even when the door is locked. The host has no key: a locked door stops the host too.
+- The owner can send a visitor out of the room. When the host frees a plot, everyone in its room is sent out and its door goes back to the doorbell.
+- Chat said in a room reaches only the players in it. Shouts and whispers reach everyone, as on the island.
+- A room is private: only the players inside get its contents, its changes and where everyone in it stands. The others see a player go through a door and nothing more.
+- Coming in, the view fits the room to the screen, and the island's zoom comes back on leaving.
+- Doors placed inside a room are decoration only. There is one room per plot.
 
 ## Who can do what
 
@@ -103,11 +119,11 @@ There are four roles, and each one adds to the role above it.
 | Role | Can do, on top of the role above |
 | --- | --- |
 | Visitor (everyone) | Walk, sit, chat and use actions. Build and remove on shared land. Claim one plot, adopt pets and help with requests. Mute another player for themselves. |
-| Friend with building rights | Place and remove things on that one plot. |
-| Plot owner | Build on their plot, and grant or remove building rights for it. |
+| Friend with building rights | Place and remove things on that one plot and in its room. Go into its room even when the door is locked. |
+| Plot owner | Build on their plot, and grant or remove building rights for it. Open, ring-only or lock their room's door, and send visitors out of the room. |
 | Host | Save and load the island. Kick or ban players. Switch building off for a player, free a plot and replace the island link. |
 
-Everyone can build and remove on shared land, so friends can fix and improve each other's work. The game does not record who placed a block. A ban lasts while the island runs and is tied to the player key.
+Everyone can build and remove on shared land, so friends can fix and improve each other's work. The game does not record who placed a block. A ban lasts while the island runs and is tied to the player key. The host's powers stop at room doors: the host cannot open a locked room.
 
 ## Goals and play
 
@@ -124,7 +140,10 @@ A notice board in the middle of the island shows gentle requests, and finishing 
 - All requests are open at once, and everyone's building counts towards them. The server keeps the count.
 - The two-player request only shows when at least two players are on the island.
 - Everything else is available from the start: all blocks, the tree, the white flower, the sofa and the bench.
-- Later versions add villagers who post requests, rare items and game parts for player-made mini-games.
+- Villagers visit now and then: white with a coral scarf, they wander shared land and show their own ask on the board, such as "Put up 2 lanterns". When it is done, every player on the island gets a random rare item and the villager leaves. The next one comes five minutes later.
+- Rare items are golden versions of the tree, sofa, bench and lantern, with a white sparkle. Each player keeps theirs in a bag, which the save holds by key fingerprint. They are built only on the player's own plot or in their own room, and go back into the owner's bag when taken off, or when the host frees the plot.
+- Players trade rare items from the player card: give one, ask for one, or both. The offer goes only to that player, who accepts or turns it down. Everyone can see which rare items a player holds.
+- Game parts let players make small games: a gate, a switch that opens and closes the gates up to 5 tiles away on the same land, a teleporter (a walk that ends on one goes on to the next free one) and one-way tiles that nobody steps onto against the arrow. They are available from the start.
 
 ## Controls
 
@@ -134,12 +153,16 @@ Every action works with touch, mouse and keyboard, and none needs a long press o
 | --- | --- | --- | --- |
 | Walk | Tap a tile with the Walk tool | Click a tile | WASD or arrows |
 | Sit | Tap a sofa or bench | Click a sofa or bench | F when next to it |
+| Go through a door | Tap the door | Click the door | F when next to it |
 | Switch walking and building | Tool buttons | Tool buttons | B |
 | Place a block | Tap a tile with the Build tool | Click a tile | Arrows move a tile cursor, Space places |
 | Remove a block | Tap it with the Remove tool | Right click, or the Remove tool | Delete on the tile cursor |
 | Undo own last action | Undo button | Undo button | Ctrl+Z |
 | Pick a block | Toolbar | Toolbar | Number keys |
 | Zoom | Plus and minus buttons, or pinch | Buttons, or wheel | Plus and minus keys |
+| Turn the view | Turn button | Turn button | Q and E |
+| Flip a switch | Tap the switch | Click the switch | F when next to it |
+| Trade rare items | Tap a player, then the trade form | Click a player | Tab to the card's form |
 | Move the view | Drag | Drag | The view follows the character |
 | Chat | Tap the chat field | Click the chat field | Enter |
 
@@ -165,11 +188,12 @@ Joining and saving:
 - The server passes chat only to players standing nearby, and a whisper only to its receiver. Chat is never saved.
 - A running island lives in the server's memory only. It is dropped 10 minutes after the last player leaves, and a server restart ends all running islands.
 - The island keeps running when the host leaves, as long as someone is on it.
-- The host downloads a save file and loads it later to continue. The save holds blocks, homes, pets and request progress.
+- The host downloads a save file and loads it later to continue. The save holds blocks, homes, rooms, pets and request progress.
 - While the host is connected, their browser receives an autosave every minute. It is kept on the host's device and offered on the start screen. Only the newest autosave is kept, and the host can delete it from the menu.
 - Each device creates a secret player key on first start and keeps it. The save stores a fingerprint of that key per plot, so a player gets their plot back only with the matching key. The fingerprint is mixed with the island's own random id, so it is different on every island.
 - If a player loses their key (new phone, cleared browser), the host can hand the home back to them.
 - The save file carries a version number. The game refuses a file with a version it does not know, with a clear message. Blocks and items are stored by name, so a save still loads after new ones are added.
+- Version 2 added rooms. Version 3 turned the yes-or-no pet into a kind and a colour, and added bags of rare items. Older files go through one upgrade step per version before they are checked, so version 1 and 2 files still load: version 1 gets an empty room on every plot, and a version 2 pet becomes an orange dog.
 
 ## Security
 
@@ -187,24 +211,34 @@ All checks run on the server, in one place. Players' devices are never trusted.
 | Player key matches the plot's fingerprint | A typed name is not proof of identity |
 | Loaded save file is valid | A save file is untrusted input |
 | Cap on running islands | Protects the homelab's memory |
+| Rare items come from the builder's bag, onto their own plot or room | Nobody builds rare items they do not have, or on someone else's land |
+| A trade goes through only if both still hold the items | Nobody trades away what they no longer have |
+| Weather lookups only by the host, at most every 10 seconds | Keeps the island within Open-Meteo's fair use |
 
 Other protections:
 
 - Players never see each other's IP addresses, because all traffic goes through the server.
 - No player's device receives chat that was not meant for them.
+- A room's contents, its changes and where anyone inside stands reach only the players in that room. A player outside learns only that someone went through a door.
+- The host's save file holds every room, so the host could read from the file what is built in a locked room. The host still cannot go in, or see who is where inside. This is accepted: the save must keep rooms, and it stays with the host.
 - Chat is never written anywhere: not to a file, not to a save and not to the server's log.
 - The server's log holds no names, mottos or IP addresses. It records only events such as "island created" and "message rejected".
 - The game page loads nothing from other websites: no fonts, no scripts and no usage tracking.
 - A save file holds names, mottos, plots and key fingerprints, and no chat. It stays with the host.
 - The game does not record who placed or removed a block.
 - Island codes are long and random, so they cannot be guessed. The host can replace the island link, which makes the old one stop working.
+- The island code is the part of the link after #, which browsers do not send when they load a page. So it is never in the proxy's request logs, and link previews never see it.
+- The link preview picture is the same for every island and shows no real island.
+- The weather city is the host's choice, stays in the server's memory, and goes only to Open-Meteo, never to players or into the save. Players' browsers never contact Open-Meteo.
+- A trade offer reaches only the player it is for. Bags of rare items are visible to the island's players, and the save holds them by key fingerprint.
+- Night uses each player's own clock in the browser. The time is never sent.
 - Chat is shown as plain text only.
 - Traffic is encrypted up to the server. Whoever runs the server could technically read chat while it passes through.
 - A banned player who clears their browser gets a new key and can return. This is accepted among friends.
 
 ## Sound
 
-Sound comes after the first version. It is light and can be muted: short blips for chat, a soft chime when someone joins the island, and quiet lounge music.
+Short blips for other players' chat (one each for say, shout and whisper), a soft chime when someone joins or a villager gives a gift, and quiet lounge music: four soft chords, a slow bass and a sparse tune. Everything is made in the browser with Web Audio, and no sound file is loaded. Browsers allow sound only after the first touch, click or key. The menu has switches for sound effects and for music, kept on the device. A hidden tab is silent. Sound is never the only signal: every sound goes with a message or a change on screen.
 
 ## First version and later
 
@@ -212,39 +246,39 @@ The first version is the smallest island where friends can walk, chat, build and
 
 First version:
 
-- [ ] Generated island in three sizes, with 7 blocks and 6 items
-- [ ] Tap-to-walk, sitting and speech bubbles with a chat log
-- [ ] Character with name, skin tone, colour, hat and motto
-- [ ] Six plot sites, one plot per player, protected by the player key
-- [ ] All four roles
-- [ ] One pet type
-- [ ] Notice board with five requests
-- [ ] Save file with version number, load and autosave
-- [ ] Server with island links and the server checks
-- [ ] Start, character and menu screens
-- [ ] The look, colours, layout, states and motion as described in their sections, including reduced motion
-- [ ] Three welcome hints on first visit: walk, chat, place a block. They show once and can be skipped.
+- [x] Generated island in three sizes, with 7 blocks and 6 items
+- [x] Tap-to-walk, sitting and speech bubbles with a chat log
+- [x] Character with name, skin tone, colour, hat and motto
+- [x] Six plot sites, one plot per player, protected by the player key
+- [x] All four roles
+- [x] One pet type
+- [x] Notice board with five requests
+- [x] Save file with version number, load and autosave
+- [x] Server with island links and the server checks
+- [x] Start, character and menu screens
+- [x] The look, colours, layout, states and motion as described in their sections, including reduced motion
+- [x] Three welcome hints on first visit: walk, chat, place a block. They show once and can be skipped.
 
 Later:
 
-- Rooms inside houses, with doorbell, locks and room owner powers (first after 1.0)
-- Game parts for player-made mini-games
-- Trading and rare items
-- More pets, pet wishes and villagers who post requests
-- Sound
-- Night palette
-- Real-time weather that follows a city the host picks
-- Rotating the view
-- Placing and removing water
-- Upgrading old save files when the format changes
+- [x] Rooms inside houses, with doorbell, locks and room owner powers (first after 1.0). See Rooms.
+- [x] Game parts for player-made mini-games. See Goals and play.
+- [x] Trading and rare items. See Goals and play.
+- [x] More pets, pet wishes and villagers who post requests. See Homes and pets, and Goals and play.
+- [x] Sound. See Sound.
+- [x] Night palette, with lanterns and lit windows. See Night palette.
+- [x] Real-time weather that follows a city the host picks. See the notes below.
+- [x] Rotating the view. Taps, keys and the build cursor follow the turned view. Sofas and fences join along the view, and characters keep facing left or right on screen.
+- [x] Placing and removing water. See World.
+- [x] Upgrading old save files when the format changes. See Multiplayer and saving.
 
 Notes for real-time weather:
 
-- The island shows the current weather of the host's place: clear, cloudy, rain, snow or fog.
-- The host types or picks a city when turning weather on. The game does not read the device's location, and weather is off until the host switches it on.
-- Players see the weather but never the city's name. Weather still hints at where the host lives, so the host is told this when switching it on.
-- The server fetches the weather from a public weather service and keeps it for 15 minutes. This is the game's first outgoing connection from the homelab.
-- Rain and snow fall in slow steps on the moving layer. Fog and clouds dim the terrain like the night tint does. With reduced motion on, a small weather icon shows instead.
+- The island shows the current weather of the host's city: clear, cloudy, fog, rain, snow or storm.
+- The host types a city in the menu. The game does not read the device's location, and weather is off until the host switches it on.
+- Players see the weather but never the city's name. Weather still hints at where the host lives, so the menu says this next to the city field. The city stays in the server's memory: it is not sent to players and not saved.
+- The server, never a browser, asks Open-Meteo (OpenMeteo GmbH, Switzerland; servers in Europe and North America): once to find the city, then for the current weather every 15 minutes while someone plays. The host can look up a city at most every 10 seconds. This is the game's only outgoing connection from the homelab. The free API is for non-commercial use, and the menu credits Open-Meteo and GeoNames as their licence asks.
+- Rain and snow fall in steps, eight a second, under the names and bubbles. Fog, clouds and storms dim the terrain, not the characters. The weather's name shows next to the island's name for everyone, which is all that shows with reduced motion.
 - Weather is decoration only. It never blocks building or walking.
 
 ## Look and colour
@@ -287,7 +321,7 @@ Colour rules:
 - Each block has one base colour. Its left side is the base at 85% brightness and its right side at 72%.
 - With these factors the darkest sides stay near 3:1 against the ink. The lowest are water at 2.7:1, stone at 2.8:1 and roof at 2.9:1.
 - The ink outline is never thinner than 1.5 screen pixels. When a tile is drawn smaller than 12 pixels wide, terrain loses its outline and only items and characters keep theirs.
-- Terrain colours have similar brightness (1.0:1 to 2.3:1 between neighbours), so every terrain also carries a pattern: wave ticks on water, dots on sand, brick lines on paths and speckles on stone. Grass stays plain apart from a few small tufts, and water sits lower than land.
+- Terrain colours have similar brightness (1.0:1 to 2.3:1 between neighbours), so every terrain also carries a pattern: wave ticks on water, dots on sand, brick lines on paths and speckles on stone. Grass stays plain apart from a few small tufts, and water sits just under the grass. A pond then looks filled, not like a pit, and the sea meets the beach as a low shore.
 - Plot ground is too close to grass to rely on colour, so a thin dashed ink line on the ground marks a plot's edge. This is a drawn line, not a fence.
 - Every skin tone passes 3:1 against the ink outline or against every ground colour. Tone 5 is the one that relies on the ground: 5.3:1 on grass, 7.9:1 on sand, 3.6:1 on stone and 6.9:1 on plot ground.
 - Heads are shaded more gently than blocks, with the side at 84% brightness. Face details are ink on skin tones 1 to 3 and cream on tones 4 and 5.
@@ -330,6 +364,9 @@ Night palette:
 - Night sides are shaded more gently, at 92% and 84% brightness.
 - With this, every night top face stays at 3.5:1 or more against the ink. The lowest right sides are roof at 2.6:1, water and stone at 2.7:1 and wood at 2.9:1, about the same as by day.
 - Characters, pets, flowers, game parts, rare items, name labels and the interface keep their day colours at night, so they stand out.
+- Night follows each player's own clock, from 20:00 to 6:00, so friends in different time zones see their own evening. Nothing about the time is sent.
+- Lanterns light up at night with a soft glow, and wooden walls show lit windows in flower yellow.
+- The roof's night top face is 3.49:1, which the test accepts as 3.5:1.
 
 Adding a colour after this:
 
@@ -347,7 +384,7 @@ Motion is small and quick for things players do all the time, and saved up for t
 | Speech bubbles and typing | Makes new chat noticeable without a sound | Often | A bubble grows from 95% to 100% and fades in over 150 ms. Older bubbles slide up 200 ms. The typing bubble shows three dots that pulse in turn |
 | Chat log and name labels | Shows what is new without disturbing reading | Often | A new chat log line fades in and slides up 8 px in 150 ms. Older lines never move on their own. A name label fades in over 150 ms when its character appears, and glides to its new place in 150 ms when labels re-stack |
 | Buttons, drawer and messages | Feedback, and showing where a panel came from | Often to sometimes | A pressed button shrinks to 97% in 160 ms. The "More" drawer slides up from the bottom edge in 250 ms and leaves the same way. "Island saved" slides down from the top in 200 ms |
-| View changes | Avoids a sudden jump | Sometimes | The view glides back to the character in 250 ms. Zoom steps take 150 ms. A block that hides the character fades to see-through in 150 ms |
+| View changes | Avoids a sudden jump | Sometimes | The view glides back to the character in 250 ms. Zoom steps take 150 ms. A block that hides the character fades to see-through in 150 ms. Going through a door fades the new view in over 200 ms |
 | Water, trees and grass | Makes the island feel alive | Always, but slow | Water's wave ticks shift in a three-frame cycle, one frame every 800 ms. A tree's leaves lean 1 px to each side in a 3-second cycle. About one grass tile in eight has a small tuft that leans 1 px in a 4-second cycle. Each tree and tuft starts at a different point, so they never move in step |
 | Small signs of life | Cute, and shows who is present or idle | Always visible, but tiny | Characters blink every few seconds. The pet wags, hops once when its owner returns and sleeps with a floating "z". Wave is two arm swings in 600 ms, and dance is a side-to-side hop until the player walks |
 | Rare happy moments | Delight | Rare | A finished request sends a burst of small block-coloured squares from the notice board for 900 ms, and the reward pops out of it. Claiming a plot draws the dashed line around it in 600 ms. On joining, the island's tiles rise in a ripple from the middle within 500 ms. Adopting the pet shows three small hearts |
@@ -377,10 +414,10 @@ Screens:
 | --- | --- | --- |
 | Start | Create an island (name, size with suggested players), load a save file, continue from the autosave | Create island |
 | Character | Name, skin tone, colour, hat and motto. Shown on the first visit and from the menu | Done |
-| Island | The game itself | None |
-| Menu | Player list with mute, and kick and ban for the host. Copy the island link, replace the island link (host), save the island (host), delete the autosave (host), leave | None |
+| Island | The game itself. In a room, the title reads "Mika's room" | None |
+| Menu | Player list with mute, and kick and ban for the host. The room's door and "Send out" (plot owner). Copy the island link, replace the island link (host), save the island (host), delete the autosave (host), leave. The privacy notice | None |
 
-Opening an island link skips the start screen. Text is in English in the first version.
+Opening an island link skips the start screen. Text is in English in the first version. The character and start screens open with one line that says what Sofa Lobby is, and link the privacy notice.
 
 Tools and layout:
 
@@ -428,6 +465,13 @@ Screen states:
 | Way blocked | The tile shows a crossed outline and the character stays put |
 | No open requests | "All requests are done." |
 | Name already on the island | "That name's already taken here. Try another." |
+| Door not in a wall | "A door goes in a wall: put wood, stone or room wall blocks on both sides of it first." |
+| Door on a free plot | "Only a door on someone's plot leads to a room." |
+| Rang the doorbell | "You rang the doorbell. Wait for someone to open." Everyone inside sees "Let Mika in" and "Not now" |
+| Nobody in the room | "Nobody is home. Try again later." |
+| Nobody opened | "Nobody opened the door." |
+| Door locked | "The door is locked." |
+| Sent out of a room | "The owner asked you to leave the room." |
 
 Words used in the game:
 
@@ -436,7 +480,8 @@ Words used in the game:
 - Shared land: every part of the island that is not a plot.
 - Block: a piece that stacks. Item: a thing that stands on top of a stack.
 - Request: a small goal shown on the notice board.
-- Island link: the address a host shares so friends can join. The word "room" is kept for the later rooms inside houses.
+- Island link: the address a host shares so friends can join. The word "room" means only a room inside a house.
+- Room: the private space behind a plot's house door. Way out: the door inside a room that leads back to the island.
 
 ## Tech stack and services
 
@@ -451,9 +496,9 @@ The whole game is one repo, one container and one service. The same small server
 | Unit tests | Vitest | Fast checks of game rules, save files and message checks |
 | Browser tests | Playwright | Drives several browsers at once, including a phone-sized touch one |
 | Container | One Docker image, runs as a non-root user | No database and no volumes |
-| Settings | Environment variables | Port, player cap, island cap, island expiry and rate limits |
+| Settings | Environment variables | Port, player cap, island cap, island expiry, rate limits and the public address |
 
-Repo layout: `client/`, `server/`, `shared/`, `tests/`, `Dockerfile`, `compose.yaml`, `README.md`.
+Repo layout: `client/`, `server/`, `shared/`, `tests/`, `scripts/`, `Dockerfile`, `compose.yaml`, `README.md`.
 
 Running it in the homelab:
 
@@ -462,6 +507,14 @@ Running it in the homelab:
 - The Pangolin resource must not require a Pangolin login, otherwise friends cannot open the island link. A passcode or share link is possible as an extra gate. To confirm in the installed Pangolin version.
 - The server counts rate limits per connection, so it does not depend on proxy headers.
 - Restarting the container ends all running islands. Hosts continue from their save file or autosave.
+- The game runs at https://sofa.fuet.ch, on the same Pangolin as fuet.ch and arc.fuet.ch, on a server in Switzerland. `PUBLIC_URL` is set to that address, because link previews need absolute links.
+- A Pangolin passcode or share link stops chat apps from loading the page, so shared links then show no preview.
+
+Privacy notice, link preview and search:
+
+- A privacy notice at `/privacy/` follows the Swiss Federal Act on Data Protection, in the same form as the notices on fuet.ch. It covers the proxy's request log, country check and 7-day deletion, what the game handles and for how long, the player key, island links, save files and the browser's local storage. It names the operator, and it is linked from the character screen, the start screen and the menu.
+- The page has a title, a description, a canonical link and Open Graph tags for link previews. The preview picture is 1200 by 630 pixels, rendered by `scripts/preview.mjs` and also shown at the top of the README. It is rendered again when the look changes.
+- There is no sitemap, robots.txt or structured data. The site has two pages, and crawlers may read both.
 
 ## Implementation order
 
@@ -489,21 +542,23 @@ How the builder works:
 
 Version 1.0 is done when all of these are true:
 
-- [ ] Every item of the first-version checklist has at least one passing automated test.
-- [ ] All tests pass against a container built from scratch.
-- [ ] One scripted browser session passes with a host and two joiners, one of them phone-sized with touch: join, walk, chat, build, save, reload, load, same island.
-- [ ] One scripted session passes with the keyboard only: walk, build, remove, undo and chat.
-- [ ] Confidentiality tests pass: after a session the server log holds no chat, names or IP addresses, the save file holds no chat, the page made no request to another website, and a whisper reached only its receiver.
-- [ ] A modifiability test passes: a new item and a new request are added through their lists alone, with no other code changed, and both work in the game. A save made before the addition still loads.
-- [ ] A unit test checks every colour pair in the palette table against its listed contrast.
-- [ ] Every screen state in the states table can be reached and shows its message.
-- [ ] A test confirms that input still works while an animation runs, and that reduced motion switches the listed motions off.
-- [ ] The server rejects oversized, too-fast, unknown and forged messages, and a full island.
-- [ ] No errors appear in the browser console during the session.
-- [ ] `docker compose up` starts the game with one command.
-- [ ] The README covers running it, the settings and the Pangolin setup.
+- [x] Every item of the first-version checklist has at least one passing automated test.
+- [x] All tests pass against a container built from scratch.
+- [x] One scripted browser session passes with a host and two joiners, one of them phone-sized with touch: join, walk, chat, build, save, reload, load, same island.
+- [x] One scripted session passes with the keyboard only: walk, build, remove, undo and chat.
+- [x] Confidentiality tests pass: after a session the server log holds no chat, names or IP addresses, the save file holds no chat, the page made no request to another website, and a whisper reached only its receiver.
+- [x] A modifiability test passes: a new item and a new request are added through their lists alone, with no other code changed, and both work in the game. A save made before the addition still loads.
+- [x] A unit test checks every colour pair in the palette table against its listed contrast.
+- [x] Every screen state in the states table can be reached and shows its message.
+- [x] A test confirms that input still works while an animation runs, and that reduced motion switches the listed motions off.
+- [x] The server rejects oversized, too-fast, unknown and forged messages, and a full island.
+- [x] No errors appear in the browser console during the session.
+- [x] `docker compose up` starts the game with one command.
+- [x] The README covers running it, the settings and the Pangolin setup.
 
-Not covered by automated tests: the real Pangolin route and real phones. These are the first things to try by hand after version 1.0.
+Not covered by automated tests: the real Pangolin route, real phones and real link previews in chat apps. These are the first things to try by hand after version 1.0.
+
+After 1.0, each feature is first checked against confidentiality and then engagement, and it ships only with all tests passing, also against a container built from scratch.
 
 ## Risks and open questions
 
@@ -514,6 +569,7 @@ The biggest risk is losing unsaved building, because a running island lives in m
 - Anyone who can reach the address can create an island. The server caps running islands, and a Pangolin passcode can restrict access further.
 - A host can load an edited save file. This is accepted for a cozy game among friends.
 - There is no chat filter yet. Players can mute each other, but a filter is needed before strangers can join.
-- Without rooms there is no private place to chat in the first version. Whispers cover one-to-one talk.
+- Rooms are the private place to chat, and whispers cover one-to-one talk. As with all chat, whoever runs the server could read it in passing.
+- A door shows only partly behind the wall in front of it, and only its visible part answers a tap.
 - Art is drawn in code for the first version. Picture assets can replace it later.
 - A web search on 3 December 2026 found no game or trademark named Sofa Lobby. This was not a search of the official trademark registers.

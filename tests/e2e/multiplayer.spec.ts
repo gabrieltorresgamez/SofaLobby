@@ -64,12 +64,13 @@ test.describe('step 2 and 3: players together, chat and social', () => {
     await expect(near.page.getByRole('dialog')).toContainText('I am Host');
     await near.page.getByRole('button', { name: 'Whisper to Host' }).click();
     await expect(near.page.locator('#whisper-chip')).toContainText('Whisper to Host');
+    const title = await host.page.title();
     const html = '<img src=x onerror="document.title=1"><b>hi</b>';
     await near.page.getByLabel('Chat message').fill(html);
     await near.page.getByLabel('Chat message').press('Enter');
     await expect(host.page.locator('#log')).toContainText(`Near whispers: ${html}`);
     expect(await host.page.locator('#log img').count()).toBe(0);
-    expect(await host.page.title()).toBe('Sofa Lobby');
+    expect(await host.page.title()).toBe(title);
     await far.page.waitForTimeout(300);
     expect(await far.page.locator('#log').textContent()).not.toContain('<b>hi</b>');
     for (const p of [host, near, far]) expect(p.errors).toEqual([]);

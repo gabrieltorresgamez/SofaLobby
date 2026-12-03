@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#8fcf5a">
+  <meta name="referrer" content="no-referrer">
+  <title>Privacy notice · Sofa Lobby</title>
+  <meta name="description" content="What personal data Sofa Lobby processes, why, and for how long. No cookies, no tracking, hosted in Switzerland.">
+  <link rel="canonical" href="https://sofa-lobby.invalid/privacy/">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/privacy/style.css">
+</head>
+<body>
+<main>
+  <p class="brand"><a href="/">Sofa Lobby</a></p>
+  <h1>Privacy notice</h1>
+  <p class="updated">Last updated: 2026-12-03</p>
+
+  <p>This notice explains what personal data Sofa Lobby processes and why. Sofa Lobby is a small browser game for building an island with friends. It follows the Swiss Federal Act on Data Protection (FADP).</p>
+
+  <h2>Who is responsible</h2>
+  <p>Gabriel Torres Gamez<br>Email: <a href="mailto:gabriel.torres@fuet.ch">gabriel.torres@fuet.ch</a></p>
+
+  <h2>Server logs and country check</h2>
+  <p>The web server in front of the game records each request: your IP address, the date and time, the page or file you asked for with the response code, and the user agent and referrer when your browser sends them. The game's connection counts as one request in this log. What you do and say in the game is not in it.</p>
+  <p>The server looks up the country of the IP address on the server itself, and blocks requests from some countries to keep unwanted traffic away.</p>
+  <p>These logs are used only to run the site, find errors, and detect and stop abuse and attacks. They are not used for visitor profiles and are not combined with other data. They are deleted after 7 days.</p>
+  <p>The game itself logs events only, such as "island created" and "message rejected". This log holds no names, mottos, chat or IP addresses.</p>
+
+  <h2>While you play</h2>
+  <p>You play with a character that you make: a name, a look and a motto that you choose. You need no account, no email address and no real name.</p>
+  <p>When you create or join an island, the game server receives:</p>
+  <ul>
+    <li>your character's name, look and motto</li>
+    <li>where your character walks and sits, and what you build</li>
+    <li>the chat lines you write</li>
+    <li>your player key (see below)</li>
+    <li>trades of rare items that you offer or answer</li>
+  </ul>
+  <p>The other players on the same island see your character and its motto, where it goes and what you build. Inside a room, only the players in that room see where you are and what is built there. Players see a chat line only when it is meant for them: said near them or in the same room, shouted to the whole island, or whispered to them. They also see which rare items you hold, so that they can offer you a trade. A trade offer goes only to the player it is for. Players never see each other's IP addresses, because everything goes through the server.</p>
+  <p>The server keeps all of this in its memory only and never writes it to disk. Chat is never stored: not in a file, not in a save and not in a log. An island is deleted from the memory 10 minutes after its last player leaves, and a restart of the server deletes all islands.</p>
+  <p>The connection between your browser and the server is encrypted, but chat is not end-to-end encrypted. It passes through the server, so whoever runs the server could technically read it as it passes. Do not use the chat for secrets.</p>
+
+  <h2>Your player key</h2>
+  <p>On your first visit, your browser makes a random key and keeps it. When you join an island, the server turns the key into a fingerprint that is different on every island, so your visits to different islands cannot be linked. The fingerprint ties your plot and your building rights to you. If the host bans you, the fingerprint stays in the memory until the island is deleted.</p>
+
+  <h2>Island links</h2>
+  <p>An island link ends with a code after the # sign. Browsers do not send that part of a link to the server when they load the page, so the code is not in the server logs. The game sends the code over its connection only to find the island. The host can replace the link at any time, and the old link then stops working.</p>
+
+  <h2>Save files and the autosave</h2>
+  <p>The host can save the island to a file on their own device. The file holds the island, the names and mottos of the plot owners, their key fingerprints, who has building rights, and the rare items each player holds, listed by key fingerprint. It holds no chat. When the host loads a save file, the server checks it and keeps the island in its memory, as above.</p>
+  <p>While the host plays, the server sends a copy of the island to the host's browser every minute. The browser keeps it as the autosave until the host deletes it in the menu or clears the site's data.</p>
+
+  <h2>Weather (only if the host turns it on)</h2>
+  <p>The host can let the island's weather follow a real city. Weather is off unless the host turns it on. The host types a city name, and then this game's server sends that name to <a href="https://open-meteo.com/">Open-Meteo</a> (OpenMeteo GmbH, Switzerland) to find the city, and the city's coordinates to get its weather, every 15 minutes while players are on the island. Your browser does not contact Open-Meteo, and nothing about the players is sent. Open-Meteo's servers are in Europe and North America, and Open-Meteo keeps its web server logs, which can contain the coordinates, for up to 90 days.</p>
+  <p>The other players see only the weather, never the city. The city is kept in the server's memory and is not in the save file. The weather can still hint at where the host is: the menu says so before the host turns it on.</p>
+
+  <h2>No cookies, tracking or third parties</h2>
+  <p>The game sets no cookies and uses no analytics, advertising or social media plugins. All files (scripts, styles and images) come from this server, and the pages load nothing from other servers.</p>
+
+  <h2>Data stored in your browser</h2>
+  <p>The game keeps these values in your browser's local storage:</p>
+  <ul>
+    <li><code>sofa.char</code>: your character's name, look and motto</li>
+    <li><code>sofa.key</code>: your player key</li>
+    <li><code>sofa.hints</code>: whether you have seen the first hints</li>
+    <li><code>sofa.sound</code>: whether sound effects and music are on</li>
+    <li><code>sofa.autosave</code>: the autosave, on the host's device only</li>
+  </ul>
+  <p>Night on the island follows the clock of your own device. The game reads the time in your browser and sends it nowhere.</p>
+  <p>The game sends your character and your player key to the server only while you are on an island, and the autosave only when you continue from it. You can delete these values by clearing the site's data or blocking site data. The game still works, but it forgets your character, and you can no longer build on plots that you claimed before.</p>
+
+  <h2>Who receives your data</h2>
+  <p>No one but the other players on your island, who see what is described above. The game runs on a server in Switzerland. No data about players is passed to third parties or sent abroad. The only exception is the weather: if the host turns it on, the city name the host chose goes to Open-Meteo, as described above.</p>
+
+  <h2>Your rights</h2>
+  <p>You can ask what personal data is processed about you, and have it corrected or deleted, by writing to the email address above. To find log entries, the IP address and the approximate time of the visit are needed. Game data is deleted by itself when an island is deleted, and you can delete the data in your browser yourself at any time.</p>
+  <p>You can complain to the <a href="https://www.edoeb.admin.ch/en">Federal Data Protection and Information Commissioner (FDPIC)</a>.</p>
+
+  <h2>Changes</h2>
+  <p>This notice may be updated when the game changes. The current version is always on this page.</p>
+
+  <p class="back"><a href="/">Back to Sofa Lobby</a></p>
+</main>
+</body>
+</html>

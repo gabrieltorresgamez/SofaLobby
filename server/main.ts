@@ -15,6 +15,9 @@ const env = (name: string, fallback: number) => {
 
 const PORT = env('PORT', 8080);
 const DIST = resolve(process.env.STATIC_DIR ?? join(import.meta.dirname, '..', 'dist'));
+// the address people open, such as https://sofa.example.com; link previews need it. Empty leaves those links relative
+const PUBLIC_URL = (process.env.PUBLIC_URL ?? '').replace(/\/+$/, '');
+if (PUBLIC_URL && !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(PUBLIC_URL)) throw new Error('PUBLIC_URL must look like https://sofa.example.com');
 const lobby = new Lobby({
   maxPlayers: env('MAX_PLAYERS', 6),
   maxIslands: env('MAX_ISLANDS', 20),
@@ -23,6 +26,8 @@ const lobby = new Lobby({
   idleMs: env('IDLE_SECONDS', 120) * 1000,
   ratePerSec: env('RATE_PER_SECOND', 15),
   rateBurst: env('RATE_BURST', 40),
+  wishMs: env('PET_WISH_SECONDS', 120) * 1000,
+  villagerMs: env('VILLAGER_SECONDS', 300) * 1000,
 });
 
 const TYPES: Record<string, string> = {
@@ -47,7 +52,8 @@ const server = createServer(async (req, res) => {
     let file = normalize(join(DIST, decodeURIComponent(url.pathname)));
     if (file !== DIST && !file.startsWith(DIST + sep)) throw new Error('outside');
     if ((await stat(file)).isDirectory()) file = join(file, 'index.html');
-    const body = await readFile(file);
+    let body: Buffer | string = await readFile(file);
+    if (extname(file) === '.html') body = body.toString().replaceAll('https://sofa-lobby.invalid', PUBLIC_URL);
     res.writeHead(200, {
       'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
       'Cache-Control': file.includes(`${DIST}/assets/`) ? 'public, max-age=31536000, immutable' : 'no-cache',

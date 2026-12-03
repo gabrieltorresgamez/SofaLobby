@@ -1,7 +1,10 @@
-import { block, COLOURS, HATS, item, LIMITS, placeables, REQUESTS, SIZES, SKIN_TONES, type Size } from '../shared/content.ts';
-import { at, canBuildAt, findPath, height, placeDeny, plotAt, removeDeny, type Island, type Plot, type Tile } from '../shared/island.ts';
-import { CODE_RE, type Char, type ClientMsg, type ServerMsg } from '../shared/protocol.ts';
-import { advance, besideTile, drawIcon, newRP, Renderer, walkTo, type Anim, type RP, type XY } from './render.ts';
+import { ASKS, COLOURS, HATS, item, label as thingLabel, LIMITS, PET_COLOURS, PETS, placeables, REQUESTS, SIZES, SKIN_TONES, WISHES, type Size } from '../shared/content.ts';
+import {
+  at, canBuildAt, findPath, gridOf, height, placeDeny, plotAt, removeDeny, type DoorMode, type Island, type Pet, type Plot, type Tile,
+} from '../shared/island.ts';
+import { CODE_RE, type Char, type ClientMsg, type PlayerView, type ServerMsg, type Villager } from '../shared/protocol.ts';
+import { advance, besideTile, drawIcon, newRP, Renderer, snapRP, walkTo, type Anim, type RP, type XY } from './render.ts';
+import { play, setSound, sound, unlock } from './sound.ts';
 
 // ---------- small helpers ----------
 
@@ -19,6 +22,11 @@ const store = {
   del: (k: string) => localStorage.removeItem(k),
 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+/** Night follows each player's own clock, from 20:00 to 6:00. Nothing about it is sent anywhere. */
+const isNight = () => {
+  const h = new Date().getHours();
+  return h >= 20 || h < 6;
+};
 
 /** A secret key made on this device on first start and kept. Plots are tied to it. */
 function playerKey(): string {
@@ -71,6 +79,15 @@ const S = {
   lastStep: 0,
   kbCursor: false, // the tile cursor shows once the keyboard moves it
   focus: 0, // how far above the middle the character is drawn, to stay clear of the open chat
+  rings: [] as { id: string; name: string }[], // players ringing at the door of the room I am in
+  through: null as XY | null, // a door to go through once the walk up to it ends
+  enterT0: -1e9, // when I last went through a door
+  zoomOutside: null as number | null, // the island zoom, kept while in a room
+  villager: null as { info: Villager; rp: RP } | null, // a visiting villager, on the island
+  offers: [] as { from: string; give: string; want: string }[], // trades other players offer me
+  weather: null as string | null, // clear, clouds, fog, rain, snow or storm, when the host turned it on
+  city: '', // the host only: the city the weather follows
+  rot: 0, // quarter turns of the view, on the island
 };
 
 const canvas = $<HTMLCanvasElement>('game');
@@ -79,6 +96,61 @@ R.tw = ZOOMS[S.zoom];
 
 const me = () => S.players.get(S.me);
 const myPlot = (): number => S.island ? S.island.plots.findIndex((p) => p.owner && p.owner.fp === me()?.v.fp) : -1;
+/** The room I am in (-1 on the island), the grid of tiles I see, and the players there with me. */
+const myRoom = () => me()?.v.room ?? -1;
+const grid = () => gridOf(S.island!, myRoom());
+const here = () => [...S.players.values()].filter((p) => p.v.room === myRoom());
+
+// ---------- turning the view ----------
+// The renderer always draws from the front. To turn the view, the grid and everything on it is turned into
+// view space before drawing, and tiles picked on screen are turned back. Rooms always show from the front.
+// ponytail: furniture that joins its neighbours (sofas, fences) joins along the view, not the island, and
+// characters keep facing left or right on screen; turning those with the island needs shape rotation.
+const turns = () => (myRoom() < 0 ? S.rot : 0);
+const turn1 = (w: number, [x, y]: XY): XY => [w - 1 - y, x]; // a quarter turn clockwise
+function toView(w: number, p: XY, r = turns()): XY {
+  for (let i = 0; i < r; i++) p = turn1(w, p);
+  return p;
+}
+const toWorld = (w: number, p: XY, r = turns()): XY => toView(w, p, (4 - r) % 4);
+/** A step on screen (W A S D, arrows) as a step on the island. */
+function dirToWorld([dx, dy]: XY): XY {
+  for (let i = 0; i < (4 - turns()) % 4; i++) [dx, dy] = [-dy, dx];
+  return [dx, dy];
+}
+/** The grid on view, turned. Its tiles are the same objects, so the renderer reads every change. */
+function viewGrid(): Island {
+  const g = grid();
+  const r = turns();
+  if (!r) return g;
+  const tiles: Tile[] = new Array(g.w * g.w);
+  for (let y = 0; y < g.w; y++) for (let x = 0; x < g.w; x++) {
+    const [vx, vy] = toView(g.w, [x, y], r);
+    tiles[vy * g.w + vx] = g.tiles[y * g.w + x];
+  }
+  const plots = g.plots.map((p) => {
+    const a = toView(g.w, [p.x, p.y], r), b = toView(g.w, [p.x + LIMITS.plotSize - 1, p.y + LIMITS.plotSize - 1], r);
+    return { ...p, x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]) };
+  });
+  return { ...g, tiles, plots };
+}
+/** A character as the renderer sees it: where it is in view space. Its tweens and bubbles stay shared. */
+function inView(rp: RP): RP {
+  const r = turns();
+  if (!r) return rp;
+  const w = grid().w;
+  const [fx, fy] = toView(w, [rp.fx, rp.fy], r);
+  const pet = rp.pet && { ...rp.pet, ...((([x, y]) => ({ x, y }))(toView(w, [rp.pet.x, rp.pet.y], r))) };
+  return Object.assign(Object.create(rp) as RP, { fx, fy, pet });
+}
+function turn(d: number) {
+  if (myRoom() >= 0) return toast('Rooms are always seen from the front.');
+  S.rot = (S.rot + d + 4) % 4;
+  S.pan = { x: 0, y: 0 };
+  S.enterT0 = performance.now(); // a short fade, as through a door
+  R.dirty = true;
+}
+const nextTo = (a: { x: number; y: number }, [x, y]: XY) => Math.abs(a.x - x) + Math.abs(a.y - y) === 1;
 const char = (): Char | null => store.get<Char>('sofa.char');
 
 // ---------- screens and states ----------
@@ -138,19 +210,21 @@ function backToStart() {
 
 let afterChar: () => void = () => show('start');
 
+/** Fills a box with radio buttons: colour swatches, or choices in words. */
+function radios(box: string | HTMLElement, name: string, list: { value: string; label: string; colour?: string; hint?: string }[], current: string) {
+  (typeof box === 'string' ? $(box) : box).replaceChildren(...list.map((o) => {
+    const input = el('input', { type: 'radio', name, value: o.value, checked: o.value === current });
+    input.setAttribute('aria-label', o.label);
+    const span = el('span', {}, ...(o.colour ? [] : [o.label]), ...(o.hint ? [el('small', {}, o.hint)] : []));
+    if (o.colour) span.style.background = o.colour;
+    return el('label', { title: o.label }, input, span);
+  }));
+}
+
 function buildCharForm() {
   const c = char() ?? { name: '', skin: 1, colour: 'purple', hat: 'none', motto: '' };
   $<HTMLInputElement>('char-name').value = c.name;
   $<HTMLInputElement>('char-motto').value = c.motto;
-  const radios = (box: string, name: string, list: { value: string; label: string; colour?: string; hint?: string }[], current: string) => {
-    $(box).replaceChildren(...list.map((o) => {
-      const input = el('input', { type: 'radio', name, value: o.value, checked: o.value === current });
-      input.setAttribute('aria-label', o.label);
-      const span = el('span', {}, ...(o.colour ? [] : [o.label]), ...(o.hint ? [el('small', {}, o.hint)] : []));
-      if (o.colour) span.style.background = o.colour;
-      return el('label', { title: o.label }, input, span);
-    }));
-  };
   radios('skins', 'skin', SKIN_TONES.map((hex, i) => ({ value: String(i), label: `Skin tone ${i + 1}`, colour: hex })), String(c.skin));
   radios('colours', 'colour', COLOURS.map((k) => ({ value: k.name, label: k.label, colour: k.hex })), c.colour);
   radios('hats', 'hat', HATS.map((h) => ({ value: h.name, label: h.label })), c.hat);
@@ -171,7 +245,7 @@ function formChar(): Char {
 
 function previewChar() {
   const c = formChar();
-  drawIcon($<HTMLCanvasElement>('char-preview'), { char: { ...c, name: c.name || ' ', id: 'preview', fp: '', x: 0, y: 0, sit: false, idle: false, host: false, noBuild: false } });
+  drawIcon($<HTMLCanvasElement>('char-preview'), { char: { ...c, name: c.name || ' ', id: 'preview', fp: '', x: 0, y: 0, sit: false, idle: false, host: false, noBuild: false, room: -1, bag: {} } });
 }
 
 function openChar(then: () => void) {
@@ -197,7 +271,7 @@ $('char-form').addEventListener('submit', (e) => {
 function renderStart() {
   const c = char()!;
   $('start-name').textContent = c.name;
-  drawIcon($<HTMLCanvasElement>('start-me'), { char: { ...c, id: 'me', fp: '', x: 0, y: 0, sit: false, idle: false, host: false, noBuild: false } });
+  drawIcon($<HTMLCanvasElement>('start-me'), { char: { ...c, id: 'me', fp: '', x: 0, y: 0, sit: false, idle: false, host: false, noBuild: false, room: -1, bag: {} } });
   const auto = store.get<{ save: { island: { name: string } }; at: number }>('sofa.autosave');
   $('continue').hidden = !auto;
   if (auto) $('continue').textContent = `Continue "${auto.save.island.name}" from the autosave`;
@@ -298,7 +372,14 @@ function onMessage(m: ServerMsg) {
       S.host = m.host;
       S.code = m.code;
       S.players.clear();
-      for (const v of m.players) S.players.set(v.id, newRP(v, m.island, now, false));
+      S.rings = [];
+      S.offers = [];
+      S.through = null;
+      S.weather = m.weather;
+      S.city = '';
+      setVillager(m.villager, now);
+      if (S.zoomOutside !== null) [S.zoom, S.zoomOutside] = [S.zoomOutside, null];
+      for (const v of m.players) S.players.set(v.id, newRP(v, gridOf(m.island, v.room), now, false));
       syncPets(now);
       S.joinT0 = now;
       R.motions.push(reducedMotion.matches ? 'join-fade' : 'join-ripple');
@@ -326,18 +407,54 @@ function onMessage(m: ServerMsg) {
       if (m.reason === 'save') return state(`${STATES.save} ${m.detail ?? ''}`.trim(), { label: 'Back to start', run: backToStart });
       return state(STATES[m.reason], { label: 'Back to start', run: backToStart });
     case 'joined': {
-      const rp = newRP(m.player, is!, now, true);
+      const rp = newRP(m.player, gridOf(is!, m.player.room), now, true);
       S.players.set(m.player.id, rp);
       syncPets(now, rp);
       R.motions.push(reducedMotion.matches ? 'arrive-fade' : 'arrive-drop');
+      play('join');
       logLine(`${m.player.name} joined the island.`);
       renderPlayers();
+      break;
+    }
+    case 'weather':
+      S.weather = m.kind;
+      renderWeather();
+      break;
+    case 'weather-city':
+      S.city = m.city;
+      renderWeather();
+      break;
+    case 'villager':
+      setVillager(m.villager, now);
+      if (!$('board').hidden) renderBoard();
+      break;
+    case 'gift':
+      toast(`${m.from} thanks you with a ${thingLabel(m.item).toLowerCase()}! Find it under Build.`);
+      logLine(`${m.from} gave you a ${thingLabel(m.item).toLowerCase()}.`);
+      play('join');
+      break;
+    case 'offer': {
+      const from = S.players.get(m.from);
+      if (!from) break;
+      S.offers = [...S.offers.filter((o) => o.from !== m.from), { from: m.from, give: m.give, want: m.want }];
+      logLine(`${from.v.name} offers you a trade.`);
+      updatePrompt();
+      break;
+    }
+    case 'traded': {
+      const what = (n: string) => `a ${thingLabel(n).toLowerCase()}`;
+      const text = m.got && m.gave ? `You traded ${what(m.gave)} for ${what(m.got)} with ${m.with}.`
+        : m.got ? `${m.with} gave you ${what(m.got)}.` : `You gave ${m.with} ${what(m.gave)}.`;
+      toast(text);
+      logLine(text);
       break;
     }
     case 'left': {
       const rp = S.players.get(m.id);
       if (!rp) break;
       S.players.delete(m.id);
+      S.offers = S.offers.filter((o) => o.from !== m.id);
+      updatePrompt();
       rp.leaveT0 = now;
       S.leaving.push(rp);
       logLine(`${rp.v.name} left the island.`);
@@ -346,15 +463,20 @@ function onMessage(m: ServerMsg) {
     }
     case 'player': {
       const rp = S.players.get(m.player.id);
-      if (rp) rp.v = { ...m.player, x: rp.v.x, y: rp.v.y, sit: rp.v.sit };
-      renderPlayers();
+      if (rp) rp.v = { ...m.player, x: rp.v.x, y: rp.v.y, sit: rp.v.sit, room: rp.v.room };
+      if (m.player.id === S.me) renderHud(); // my bag shows in the build drawer
+      else renderPlayers();
       break;
     }
     case 'moved': {
       const rp = S.players.get(m.id);
       if (!rp || !is) break;
-      walkTo(rp, is, m.x, m.y, m.sit, now);
-      Object.assign(rp.v, { x: m.x, y: m.y, sit: m.sit });
+      const changed = rp.v.room !== m.room;
+      if (!changed && m.room === myRoom()) walkTo(rp, grid(), m.x, m.y, m.sit, now, m.jump);
+      Object.assign(rp.v, { x: m.x, y: m.y, sit: m.sit, room: m.room });
+      // someone out of sight, or going through a door, is put straight on their tile
+      if (changed || m.room !== myRoom()) snapRP(rp, gridOf(is, m.room));
+      if (m.id === S.me && changed) wentThrough(now);
       if (m.id === S.me) {
         S.pending = null;
         if (S.pan.x || S.pan.y) S.panFrom = { ...S.pan, t0: now };
@@ -363,11 +485,24 @@ function onMessage(m: ServerMsg) {
       }
       break;
     }
+    case 'room': {
+      // coming into a room: its contents, and where the players already in it are
+      if (!is) break;
+      is.plots[m.room].room.tiles = m.tiles;
+      for (const v of m.players) {
+        const rp = S.players.get(v.id);
+        if (!rp) continue;
+        Object.assign(rp.v, { x: v.x, y: v.y, sit: v.sit, room: v.room });
+        snapRP(rp, gridOf(is, m.room));
+      }
+      break;
+    }
     case 'tile': {
       if (!is) break;
-      const old = at(is, m.x, m.y)!;
-      is.tiles[m.y * is.w + m.x] = m.tile;
-      const anim = tileAnim(old, m.tile, m.x, m.y, now);
+      const g = gridOf(is, m.room);
+      const old = at(g, m.x, m.y)!;
+      g.tiles[m.y * g.w + m.x] = m.tile;
+      const anim = m.room === myRoom() ? tileAnim(old, m.tile, m.x, m.y, now) : null;
       if (anim) {
         S.anims.push(anim);
         R.motions.push(`${anim.kind}-${reducedMotion.matches ? 'fade' : anim.kind === 'place' ? 'drop' : 'shrink'}`);
@@ -378,6 +513,7 @@ function onMessage(m: ServerMsg) {
     }
     case 'chat': {
       if (S.muted.has(m.from)) break;
+      if (m.from !== S.me) play(m.mode);
       const rp = S.players.get(m.from);
       if (rp) {
         const dur = Math.max(4000, 2500 + m.text.length * 60); // at least 4 seconds, longer for long lines
@@ -404,17 +540,26 @@ function onMessage(m: ServerMsg) {
       if (!is) break;
       const before = is.plots;
       is.plots = m.plots;
+      // rooms' contents come only to the players inside (the room message), so keep what we have
+      m.plots.forEach((p, i) => (p.room.tiles = before[i]?.room.tiles ?? []));
       m.plots.forEach((p, i) => {
         if (p.owner && !before[i]?.owner) {
           S.claim = { plot: i, t0: now };
           R.motions.push(reducedMotion.matches ? 'claim-still' : 'claim-draw');
         }
-        if (p.pet && !before[i]?.pet && p.owner) {
-          const owner = [...S.players.values()].find((q) => q.v.fp === p.owner!.fp);
-          if (owner) {
-            S.hearts = { id: owner.v.id, t0: now };
-            R.motions.push(reducedMotion.matches ? 'hearts-fade' : 'hearts-rise');
-          }
+        // hearts for a new pet, and for a wish that came true
+        const was = before[i]?.pet;
+        const owner = p.owner && [...S.players.values()].find((q) => q.v.fp === p.owner!.fp);
+        const mine = owner && owner.v.id === S.me;
+        if (p.pet && (!was || (was.wish && !p.pet.wish)) && owner) {
+          S.hearts = { id: owner.v.id, t0: now };
+          R.motions.push(reducedMotion.matches ? 'hearts-fade' : 'hearts-rise');
+          if (mine && was) toast(`Your ${petName(p.pet)} is happy!`);
+        }
+        const wish = WISHES.find((w) => w.id === p.pet?.wish);
+        if (mine && wish && wish.id !== was?.wish) {
+          toast(`Your ${petName(p.pet!)} would love ${wish.text}.`);
+          logLine(`Your ${petName(p.pet!)} would love ${wish.text}.`);
         }
       });
       syncPets(now);
@@ -422,6 +567,17 @@ function onMessage(m: ServerMsg) {
       updatePrompt();
       renderPlayers();
       renderBoard();
+      renderHud();
+      break;
+    }
+    case 'ring': {
+      S.rings = S.rings.filter((r) => r.id !== m.id);
+      if (m.on) {
+        S.rings.push({ id: m.id, name: m.name });
+        logLine(`${m.name} rang the doorbell.`);
+        toast(`${m.name} rang the doorbell.`); // the status toast is read out even with the chat closed
+      }
+      updatePrompt();
       break;
     }
     case 'requests': {
@@ -468,7 +624,7 @@ function syncPets(now: number, arrived?: RP) {
   for (const rp of S.players.values()) {
     const has = is.plots.some((p) => p.pet && p.owner?.fp === rp.v.fp);
     if (has && !rp.pet) {
-      const [tx, ty] = besideTile(is, rp.v.x, rp.v.y);
+      const [tx, ty] = besideTile(gridOf(is, rp.v.room), rp.v.x, rp.v.y);
       rp.pet = { x: tx, y: ty, tx, ty, hopT0: rp === arrived ? now : -1e9 };
       if (rp === arrived) R.motions.push(reducedMotion.matches ? 'pet-still' : 'pet-hop');
     }
@@ -490,14 +646,60 @@ const DENY: Record<string, string> = {
   whisper: 'That player has left.',
   locked: 'Finish a request on the notice board to unlock that.',
   full: 'That stack is as high as it goes.',
+  wall: 'A door goes in a wall: put wood, stone or room wall blocks on both sides of it first.',
+  'door-plot': "Only a door on someone's plot leads to a room.",
+  'room-locked': 'The door is locked.',
+  'bell-empty': 'Nobody is home. Try again later.',
+  'bell-rang': 'You rang the doorbell. Wait for someone to open.',
+  'bell-wait': 'You rang already. Wait a moment.',
+  'bell-no': 'Nobody opened the door.',
+  'sent-out': 'The owner asked you to leave the room.',
+  'no-way': "This door doesn't lead anywhere.",
+  edge: 'The sea around the island stays. Fill water further in.',
+  'room-water': 'Rooms have no water.',
+  far: 'Stand next to it first.',
+  'weather-wait': 'Wait a few seconds before looking up another city.',
+  'weather-city': 'No city by that name was found. Try another spelling, or add the country.',
+  'weather-down': "The weather can't be looked up right now. Try again later.",
+  'rare-plot': 'Rare items go on your own plot or in your own room.',
+  'rare-none': "You don't have that rare item any more.",
+  offer: 'Pick something to give or to ask for.',
+  high: 'Only a tile with one block turns into water. Remove the blocks on top first.',
 };
 
 function onDeny(reason: string, x?: number, y?: number, name?: string) {
   if (reason === 'plot') return toast(`This is ${name}'s plot. Ask them for building rights.`);
-  if (reason === 'host' || reason === 'rights' || reason === 'hand') return;
+  if (reason === 'offer-no') return toast(`${name} turned down your trade.`);
+  if (reason === 'offer-gone') return toast(`The trade with ${name} can't go through: the item is no longer there.`);
+  if (reason === 'host' || reason === 'rights' || reason === 'hand' || reason === 'answer') return;
   if (DENY[reason]) toast(DENY[reason]);
   if (x !== undefined && y !== undefined) crossed(x, y);
-  if (reason === 'blocked') S.pending = null;
+  if (reason === 'blocked') S.pending = S.through = null;
+}
+
+/** I went through a door: show the other place, with the players there standing still on their tiles. */
+function wentThrough(now: number) {
+  const is = S.island!;
+  for (const rp of S.players.values()) snapRP(rp, gridOf(is, rp.v.room));
+  S.rings = [];
+  S.through = null;
+  S.cursor = S.hover = null;
+  S.anims = [];
+  S.pan = { x: 0, y: 0 };
+  S.panFrom = null;
+  S.enterT0 = now;
+  // a room fits the screen as you come in; the island's zoom comes back when you leave
+  if (myRoom() >= 0) {
+    S.zoomOutside ??= S.zoom;
+    S.zoom = Math.max(0, ZOOMS.findLastIndex((tw) => tw * LIMITS.room <= R.W - 64 && tw * LIMITS.room * 0.65 <= R.H - 160));
+  } else if (S.zoomOutside !== null) {
+    S.zoom = S.zoomOutside;
+    S.zoomOutside = null;
+  }
+  S.zoomFrom = null;
+  R.dirty = true;
+  R.motions.push('room-fade');
+  renderHud();
 }
 
 function crossed(x: number, y: number) {
@@ -518,10 +720,12 @@ function download(save: unknown) {
 function renderHud() {
   const is = S.island;
   if (!is) return;
-  $('island-name-label').textContent = is.name;
-  $('star').hidden = !is.unlocked.includes('star');
+  const room = myRoom();
+  $('island-name-label').textContent = room >= 0 ? `${is.plots[room].owner?.name ?? 'Nobody'}'s room` : is.name;
+  $('star').hidden = !is.unlocked.includes('star') || room >= 0;
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === S.tool));
-  const all = placeables(is.unlocked);
+  const bag = me()?.v.bag ?? {};
+  const all = [...placeables(is.unlocked), ...Object.keys(bag)];
   S.recent = S.recent.filter((t) => all.includes(t));
   for (const t of all) if (S.recent.length < 5 && !S.recent.includes(t)) S.recent.push(t);
   const n = innerWidth < 380 ? 4 : 5;
@@ -530,7 +734,7 @@ function renderHud() {
   $('more-btn').hidden = !building;
   if (!building) closeDrawer();
   const slot = (t: string, i?: number) => {
-    const label = block(t)?.label ?? item(t)?.label ?? t;
+    const label = bag[t] ? `${thingLabel(t)} (${bag[t]})` : thingLabel(t);
     const b = el('button', { type: 'button', title: i !== undefined ? `${label} (${i + 1})` : label });
     b.setAttribute('aria-pressed', String(t === S.selected));
     b.setAttribute('aria-label', label);
@@ -546,6 +750,7 @@ function renderHud() {
   $('slots').replaceChildren(...S.recent.slice(0, n).map((t, i) => slot(t, i)));
   $('drawer-grid').replaceChildren(...all.map((t) => slot(t)));
   document.querySelectorAll('.host-only').forEach((e) => ((e as HTMLElement).hidden = !S.host));
+  renderWeather();
   $('host-plots').hidden = !S.host;
   updatePrompt();
   renderPlayers();
@@ -567,6 +772,7 @@ function setTool(t: Tool) {
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-tool]')) b.onclick = () => setTool(b.dataset.tool as Tool);
 $('zoom-in').onclick = () => zoom(1);
 $('zoom-out').onclick = () => zoom(-1);
+$('turn').onclick = () => turn(1);
 $('undo').onclick = () => send({ type: 'undo' });
 
 function zoom(d: number) {
@@ -587,20 +793,47 @@ function closeDrawer() {
   if (d.hidden || d.classList.contains('leaving')) return;
   $('more-btn').setAttribute('aria-expanded', 'false');
   d.classList.add('leaving');
-  setTimeout(() => { d.hidden = true; d.classList.remove('leaving'); }, 250);
+  // opened again while closing: the open wins
+  setTimeout(() => { if (d.classList.contains('leaving')) { d.hidden = true; d.classList.remove('leaving'); } }, 250);
 }
-$('more-btn').onclick = () => ($('drawer').hidden ? openDrawer() : closeDrawer());
+$('more-btn').onclick = () => ($('drawer').hidden || $('drawer').classList.contains('leaving') ? openDrawer() : closeDrawer());
 
-/** The claim button shows while standing on a free plot site without a home. */
+/**
+ * In a room, someone at the door asks to come in. On the island, the claim button shows while
+ * standing on a free plot site without a home.
+ */
 function updatePrompt() {
   const is = S.island;
   const m = me();
   const b = $<HTMLButtonElement>('prompt-btn');
+  const no = $<HTMLButtonElement>('prompt-no');
   if (!is || !m) return;
-  const p = plotAt(is, m.v.x, m.v.y);
-  const show = p >= 0 && !is.plots[p].owner && myPlot() < 0;
-  $('prompt').hidden = !show;
-  if (show) {
+  const ring = S.rings[0];
+  const offer = S.offers[0];
+  const p = m.v.room < 0 ? plotAt(is, m.v.x, m.v.y) : -1;
+  const claim = p >= 0 && !is.plots[p].owner && myPlot() < 0;
+  $('prompt').hidden = !ring && !offer && !claim;
+  no.hidden = !ring && !offer;
+  no.textContent = offer && !ring ? 'Turn down' : 'Not now';
+  $('prompt-text').hidden = !offer || !!ring;
+  if (ring) {
+    b.textContent = `Let ${ring.name} in`;
+    b.onclick = () => send({ type: 'answer', id: ring.id, on: true });
+    no.onclick = () => send({ type: 'answer', id: ring.id, on: false });
+  } else if (offer) {
+    const name = S.players.get(offer.from)?.v.name ?? 'Someone';
+    const a = (n: string) => `a ${thingLabel(n).toLowerCase()}`;
+    $('prompt-text').textContent = offer.give && offer.want ? `${name} offers ${a(offer.give)} for your ${thingLabel(offer.want).toLowerCase()}.`
+      : offer.give ? `${name} would like to give you ${a(offer.give)}.` : `${name} asks you for your ${thingLabel(offer.want).toLowerCase()}.`;
+    b.textContent = offer.give && !offer.want ? 'Thank you' : 'Accept';
+    const answer = (on: boolean) => () => {
+      S.offers.shift();
+      send({ type: 'deal', id: offer.from, on });
+      updatePrompt();
+    };
+    b.onclick = answer(true);
+    no.onclick = answer(false);
+  } else if (claim) {
     b.textContent = 'Claim this plot as your home';
     b.onclick = () => send({ type: 'claim', plot: p });
   }
@@ -716,6 +949,25 @@ $('menu-char').onclick = () => {
 };
 $('leave').onclick = () => backToStart();
 
+const WEATHER_WORDS: Record<string, string> = { clear: 'Clear', clouds: 'Cloudy', fog: 'Fog', rain: 'Rain', snow: 'Snow', storm: 'Storm' };
+
+/** The weather word in the title bar, and the weather part of the menu. */
+function renderWeather() {
+  const word = S.weather ? WEATHER_WORDS[S.weather] ?? '' : '';
+  $('weather-chip').hidden = !word;
+  $('weather-chip').textContent = word;
+  $('weather-now').textContent = !S.weather ? 'The island has sunshine of its own.'
+    : S.host && S.city ? `${word}, as in ${S.city} right now.` : `${word}: the island has the weather of a real place right now.`;
+  $('weather-credits').hidden = !S.weather && !S.city;
+  $('weather-off').hidden = !S.city;
+}
+$('weather-form').onsubmit = (e) => {
+  e.preventDefault();
+  const city = $<HTMLInputElement>('weather-city').value.trim();
+  if (city) send({ type: 'weather', city });
+};
+$('weather-off').onclick = () => send({ type: 'weather', city: '' });
+
 function renderPlayers() {
   const is = S.island;
   if (!is) return;
@@ -726,6 +978,7 @@ function renderPlayers() {
     if (v.id !== S.me) {
       const muted = S.muted.has(v.id);
       li.append(el('button', { type: 'button', textContent: muted ? 'Unmute' : 'Mute', onclick: () => toggleMute(v.id) }));
+      if (v.room >= 0 && v.room === myPlot()) li.append(el('button', { type: 'button', textContent: 'Send out', onclick: () => send({ type: 'out', id: v.id }) }));
       if (S.host) {
         li.append(el('button', { type: 'button', textContent: v.noBuild ? 'Allow building' : 'Building off', onclick: () => send({ type: 'nobuild', id: v.id, on: !v.noBuild }) }));
         li.append(el('button', { type: 'button', className: 'ink', textContent: 'Kick', onclick: () => confirm(`Remove ${v.name} from the island?`) && send({ type: 'kick', id: v.id }) }));
@@ -735,6 +988,7 @@ function renderPlayers() {
     return li;
   });
   $('player-list').replaceChildren(...rows);
+  renderDoor();
   if (S.host) {
     const homeless = [...S.players.values()].filter((rp) => !is.plots.some((p) => p.owner?.fp === rp.v.fp));
     $('host-plots').hidden = !is.plots.some((p) => p.owner);
@@ -748,6 +1002,24 @@ function renderPlayers() {
         sel);
     }));
   }
+}
+
+const DOOR_MODES: { mode: DoorMode; label: string; hint: string }[] = [
+  { mode: 'open', label: 'Open', hint: 'Anyone can come in.' },
+  { mode: 'bell', label: 'Doorbell', hint: 'Visitors ring, and someone inside lets them in.' },
+  { mode: 'locked', label: 'Locked', hint: 'Only you and friends with building rights.' },
+];
+
+/** A plot owner picks who may come into their room. */
+function renderDoor() {
+  const mine = myPlot();
+  $('room-door').hidden = mine < 0;
+  if (mine < 0) return;
+  const now = S.island!.plots[mine].room.door;
+  $('door-modes').replaceChildren(...DOOR_MODES.map((d) => {
+    const input = el('input', { type: 'radio', name: 'door', value: d.mode, checked: d.mode === now, onchange: () => send({ type: 'door', mode: d.mode }) });
+    return el('label', {}, input, el('span', {}, d.label, el('small', {}, d.hint)));
+  }));
 }
 
 function toggleMute(id: string) {
@@ -775,7 +1047,10 @@ function openCard(id: string) {
     if (mine >= 0) {
       const has = S.island!.plots[mine].friends.includes(v.fp);
       actions.push(el('button', { type: 'button', textContent: has ? 'Take back building rights' : 'Give building rights on my plot', onclick: () => { send({ type: 'rights', id, on: !has }); $<HTMLDialogElement>('card').close(); } }));
+      if (v.room === mine) actions.push(el('button', { type: 'button', textContent: 'Send out of my room', onclick: () => { send({ type: 'out', id }); $<HTMLDialogElement>('card').close(); } }));
     }
+    const mineBag = me()?.v.bag ?? {};
+    if (Object.keys(mineBag).length || Object.keys(v.bag).length) actions.push(tradeForm(id, v.name, mineBag, v.bag));
   } else {
     actions.push(el('button', { type: 'button', textContent: 'Edit character', onclick: () => { $<HTMLDialogElement>('card').close(); openChar(() => show('hud')); } }));
   }
@@ -783,12 +1058,43 @@ function openCard(id: string) {
   openDialog('card');
 }
 
+/** Offer a trade of rare items: one of mine, one of theirs, or both. */
+function tradeForm(id: string, name: string, mine: Record<string, number>, theirs: Record<string, number>) {
+  const options = (bag: Record<string, number>) => [
+    el('option', { value: '' }, 'Nothing'),
+    ...Object.entries(bag).map(([n, count]) => el('option', { value: n }, `${thingLabel(n)} (${count})`)),
+  ];
+  const give = el('select', { name: 'give' }, ...options(mine));
+  const want = el('select', { name: 'want' }, ...options(theirs));
+  const form = el('form', { className: 'trade' },
+    el('h3', {}, 'Trade rare items'),
+    el('label', {}, 'You give', give),
+    el('label', {}, `You ask ${name} for`, want),
+    el('button', { type: 'submit', textContent: 'Offer the trade' }));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (!give.value && !want.value) return toast(DENY.offer);
+    send({ type: 'offer', id, give: give.value, want: want.value });
+    $<HTMLDialogElement>('card').close();
+    toast(`Offer sent to ${name}.`);
+  };
+  return form;
+}
+
+const labelled = <T extends HTMLElement>(e: T, label: string) => (e.setAttribute('aria-label', label), e);
+
 function renderBoard() {
   const is = S.island;
   if (!is) return;
   const visible = REQUESTS.filter((r) => !r.minPlayers || S.players.size >= r.minPlayers);
   const open = visible.filter((r) => (is.progress[r.id] ?? 0) < r.goal);
-  $('requests').replaceChildren(...visible.map((r) => {
+  const v = S.villager?.info;
+  const ask = ASKS.find((a) => a.id === v?.ask);
+  const visit = v && ask ? [el('li', { className: 'villager' },
+    el('span', { className: 'name' }, `${v.name} is visiting: ${ask.text}`), el('span', {}, `${Math.min(v.n, ask.goal)} of ${ask.goal}`),
+    labelled(el('progress', { max: ask.goal, value: v.n }), `${ask.text}: ${v.n} of ${ask.goal}`),
+    el('span', { className: 'reward' }, 'Reward: a rare golden item for everyone on the island'))] : [];
+  $('requests').replaceChildren(...visit, ...visible.map((r) => {
     const n = Math.min(r.goal, is.progress[r.id] ?? 0);
     const done = n >= r.goal;
     const bar = el('progress', { max: r.goal, value: n });
@@ -800,8 +1106,31 @@ function renderBoard() {
   const mine = myPlot();
   if (!is.unlocked.includes('pet')) adopt.replaceChildren();
   else if (mine < 0) adopt.replaceChildren(el('p', {}, 'A pet is ready for adoption. Claim a plot first: your pet will live there.'));
-  else if (is.plots[mine].pet) adopt.replaceChildren(el('p', {}, 'Your pet lives on your plot and follows you around.'));
-  else adopt.replaceChildren(el('button', { type: 'button', className: 'main', textContent: 'Adopt the pet', onclick: () => send({ type: 'adopt' }) }));
+  else if (is.plots[mine].pet) {
+    const pet = is.plots[mine].pet!;
+    const wish = WISHES.find((w) => w.id === pet.wish);
+    adopt.replaceChildren(el('p', {}, `Your ${petName(pet)} lives on your plot and follows you around. ${wish ? `Right now it would love ${wish.text}.` : 'It will make a wish now and then.'}`));
+  } else adopt.replaceChildren(adoptForm());
+}
+
+const petName = (pet: Pet) => `${PET_COLOURS.find((c) => c.name === pet.colour)?.label.toLowerCase() ?? ''} ${PETS.find((k) => k.name === pet.kind)?.label.toLowerCase() ?? 'pet'}`.trim();
+
+/** Choose a kind and a colour, then adopt. */
+function adoptForm() {
+  const kinds = el('div', { className: 'choices' });
+  const colours = el('div', { className: 'swatches' });
+  radios(kinds, 'pet-kind', PETS.map((k) => ({ value: k.name, label: k.label })), PETS[0].name);
+  radios(colours, 'pet-colour', PET_COLOURS.map((c) => ({ value: c.name, label: c.label, colour: c.hex })), 'orange');
+  const form = el('form', {},
+    el('fieldset', {}, el('legend', {}, 'Kind'), kinds),
+    el('fieldset', {}, el('legend', {}, 'Colour'), colours),
+    el('button', { type: 'submit', className: 'main', textContent: 'Adopt the pet' }));
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    send({ type: 'adopt', kind: String(f.get('pet-kind')), colour: String(f.get('pet-colour')) });
+  };
+  return el('div', {}, el('p', {}, 'A pet is ready for adoption. It will live on your plot and follow you around.'), form);
 }
 
 function openBoard() {
@@ -848,7 +1177,10 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   const p = pointers.get(e.pointerId);
   if (!p) {
-    if (e.pointerType === 'mouse' && S.tool !== 'walk' && S.island) S.hover = R.pick(S.island, ...local(e));
+    if (e.pointerType === 'mouse' && S.tool !== 'walk' && S.island) {
+      const t = R.pick(viewGrid(), ...local(e));
+      S.hover = t && toWorld(grid().w, t);
+    }
     return;
   }
   if (pinch && pointers.size === 2) {
@@ -893,33 +1225,94 @@ function tap(sx: number, sy: number, secondary: boolean) {
   const is = S.island;
   if (!is) return;
   // other characters come first: standing next to someone should not make them hard to tap
-  const who = R.pickPlayer([...S.players.values()].filter((p) => p.v.id !== S.me), sx, sy);
-  if (who && S.tool === 'walk' && !secondary) return openCard(who.v.id);
-  const t = R.pick(is, sx, sy);
+  const who = R.pickPlayer([...here().filter((p) => p.v.id !== S.me), ...villagerHere()].map(inView), sx, sy);
+  if (who && S.tool === 'walk' && !secondary) return who.v.id === 'villager' ? openBoard() : openCard(who.v.id);
+  const t = R.pick(viewGrid(), sx, sy);
   if (!t) return;
-  act(t, secondary ? 'remove' : S.tool);
+  act(toWorld(grid().w, t), secondary ? 'remove' : S.tool);
 }
 
-/** Does the tapped tile ask for walking, sitting, the notice board, placing or removing? */
+const taken = (m: RP) => (tx: number, ty: number) => here().some((q) => q !== m && q.v.x === tx && q.v.y === ty)
+  || (myRoom() < 0 && S.villager?.info.x === tx && S.villager.info.y === ty);
+const villagerHere = () => (S.villager && myRoom() < 0 ? [S.villager.rp] : []);
+
+/** The visiting villager: drawn like a character, white with a coral scarf, walking where the server says. */
+function setVillager(info: Villager | null, now: number) {
+  if (!info) {
+    S.villager = null;
+    return;
+  }
+  const v: PlayerView = {
+    id: 'villager', fp: '', name: info.name, skin: 1, colour: 'white', hat: 'scarf', motto: '', x: info.x, y: info.y,
+    sit: false, idle: false, host: false, noBuild: true, room: -1, bag: {},
+  };
+  if (!S.villager || S.villager.info.name !== info.name) S.villager = { info, rp: newRP(v, S.island!, now, true) };
+  else {
+    if (info.x !== S.villager.info.x || info.y !== S.villager.info.y) walkTo(S.villager.rp, S.island!, info.x, info.y, false, now);
+    S.villager.info = info;
+    Object.assign(S.villager.rp.v, { x: info.x, y: info.y });
+  }
+}
+
+/** Does the tapped tile ask for walking, sitting, a door, the notice board, placing or removing? */
 function act([x, y]: XY, tool: Tool) {
   const is = S.island!;
+  const g = grid();
   const m = me();
   if (!m) return;
+  S.through = null;
   S.cursor = tool === 'walk' ? S.cursor : [x, y];
   if (tool === 'build') return send({ type: 'place', x, y, thing: S.selected });
   if (tool === 'remove') return send({ type: 'remove', x, y });
-  const t = at(is, x, y)!;
+  const t = at(g, x, y)!;
   if (t.i === 'board') return openBoard();
   if (t.i && item(t.i)?.seat) return send({ type: 'sit', x, y });
-  const p = plotAt(is, x, y);
+  if (t.i === 'door' || t.i === 'exit') return toDoor(m, [x, y]);
+  if (t.i && item(t.i)?.shape === 'switch') return walkUp(m, [x, y]);
+  const p = m.v.room < 0 ? plotAt(is, x, y) : -1;
   if (p >= 0 && myPlot() < 0 && is.plots.every((q) => q.owner)) toast(DENY['plots-full']);
-  const taken = (tx: number, ty: number) => [...S.players.values()].some((q) => q !== m && q.v.x === tx && q.v.y === ty);
-  if (!findPath(is, [m.v.x, m.v.y], [x, y], { blocked: taken })) {
+  if (!findPath(g, [m.v.x, m.v.y], [x, y], { blocked: taken(m) })) {
     crossed(x, y);
     R.motions.push('way-blocked');
     return;
   }
   send({ type: 'walk', x, y });
+}
+
+/** Walks up to a door, then goes through it: into its plot's room, or out of the room by its way out. */
+function toDoor(m: RP, door: XY) {
+  const is = S.island!;
+  const g = grid();
+  const inRoom = m.v.room >= 0;
+  if (inRoom && at(g, ...door)?.i !== 'exit') return toast(DENY['no-way']);
+  if (!inRoom && !is.plots[plotAt(is, ...door)]?.owner) return toast(DENY['door-plot']);
+  walkUp(m, door);
+}
+
+/** Walks up next to a door or a switch, and uses it once there (the frame loop sees the walk end). */
+function walkUp(m: RP, door: XY) {
+  const g = grid();
+  if (nextTo(m.v, door)) return use(door);
+  let best: XY[] | null = null;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const path = findPath(g, [m.v.x, m.v.y], [door[0] + dx, door[1] + dy], { blocked: taken(m) });
+    if (path?.length && (!best || path.length < best.length)) best = path;
+  }
+  if (!best) {
+    crossed(...door);
+    R.motions.push('way-blocked');
+    return;
+  }
+  const [x, y] = best[best.length - 1];
+  S.through = door;
+  send({ type: 'walk', x, y });
+}
+
+/** Flips a switch, or goes through a door: into its plot's room, or out of the room. */
+function use(door: XY) {
+  S.through = null;
+  if (item(at(grid(), ...door)?.i ?? '')?.shape === 'switch') return send({ type: 'use', x: door[0], y: door[1] });
+  send(myRoom() >= 0 ? { type: 'exit' } : { type: 'enter', x: door[0], y: door[1] });
 }
 
 const DIRS: Record<string, XY> = {
@@ -950,6 +1343,8 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (k === 'b') return setTool(S.tool === 'walk' ? 'build' : 'walk');
+  if (k === 'q') return turn(-1);
+  if (k === 'e') return turn(1);
   if (k === '+' || k === '=') return zoom(1);
   if (k === '-' || k === '_') return zoom(-1);
   if (/^[1-9]$/.test(k)) {
@@ -958,14 +1353,14 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (k === 'f') return useNearby(m);
-  const dir = DIRS[k];
+  const dir = DIRS[k] && dirToWorld(DIRS[k]);
   if (dir) {
     e.preventDefault();
     const walking = S.tool === 'walk' || !k.startsWith('arrow');
     if (!walking) {
       const c = S.cursor ?? [m.v.x, m.v.y];
-      const is = S.island;
-      S.cursor = [Math.max(0, Math.min(is.w - 1, c[0] + dir[0])), Math.max(0, Math.min(is.w - 1, c[1] + dir[1]))];
+      const w = grid().w;
+      S.cursor = [Math.max(0, Math.min(w - 1, c[0] + dir[0])), Math.max(0, Math.min(w - 1, c[1] + dir[1]))];
       S.kbCursor = true;
       return;
     }
@@ -988,11 +1383,12 @@ function step(m: RP, [dx, dy]: XY) {
   const now = performance.now();
   if (now - S.lastStep < 110) return;
   S.lastStep = now;
+  S.through = null;
   const from = S.pending ?? [m.v.x, m.v.y];
   const to: XY = [from[0] + dx, from[1] + dy];
-  const is = S.island!;
-  const a = at(is, ...from), b = at(is, ...to);
-  if (!a || !b || !findPath(is, from, to)) {
+  const g = grid();
+  const a = at(g, ...from), b = at(g, ...to);
+  if (!a || !b || !findPath(g, from, to)) {
     crossed(...to);
     return;
   }
@@ -1000,16 +1396,18 @@ function step(m: RP, [dx, dy]: XY) {
   send({ type: 'walk', x: to[0], y: to[1] });
 }
 
-/** F: sit on a seat next to the character, or read the notice board. */
+/** F: sit on a seat next to the character, go through a door next to it, or read the notice board. */
 function useNearby(m: RP) {
-  const is = S.island!;
+  const g = grid();
   for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const x = m.v.x + dx, y = m.v.y + dy;
-    const t = at(is, x, y);
+    const t = at(g, x, y);
     if (t?.i === 'board') return openBoard();
     if (t?.i && item(t.i)?.seat && (dx || dy)) return send({ type: 'sit', x, y });
+    if ((t?.i === 'door' || t?.i === 'exit') && (dx || dy)) return toDoor(m, [x, y]);
+    if (t?.i && item(t.i)?.shape === 'switch' && (dx || dy)) return use([x, y]);
   }
-  toast('Stand next to a sofa, bench or the notice board, then press F.');
+  toast('Stand next to a sofa, bench, door, switch or the notice board, then press F.');
 }
 
 // ---------- the frame loop ----------
@@ -1020,7 +1418,9 @@ function frame() {
   if (!is || $('hud').hidden && $('character').hidden) return;
   const now = performance.now();
   const reduced = reducedMotion.matches;
-  for (const rp of S.players.values()) advance(rp, is, now, reduced);
+  const g = grid();
+  for (const rp of S.players.values()) advance(rp, gridOf(is, rp.v.room), now, reduced);
+  if (S.villager) advance(S.villager.rp, is, now, reduced);
   S.leaving = S.leaving.filter((rp) => now - rp.leaveT0! < 200);
   S.anims = S.anims.filter((a) => {
     const live = now - a.t0 < 130;
@@ -1052,22 +1452,36 @@ function frame() {
   }
   S.focus = reduced ? focus : S.focus + (focus - S.focus) * 0.25;
   const m = me();
+  // the walk up to a door has ended: go through it
+  if (S.through && m && !m.path.length && nextTo(m.v, S.through)) use(S.through);
   const d = S.focus / (R.tw / 2);
-  if (m) R.cam = { x: m.fx + S.pan.x - d, y: m.fy + S.pan.y - d };
+  // the view follows the character on the island; a room, which fits the screen, stays centred
+  const [cx, cy] = myRoom() >= 0 ? [(g.w - 1) / 2 - 0.5, (g.w - 1) / 2 - 0.5] : m ? [m.fx, m.fy] : [0, 0];
+  const [vcx, vcy] = toView(g.w, [cx, cy]);
+  if (m) R.cam = { x: vcx + S.pan.x - d, y: vcy + S.pan.y - d };
   let ring: { x: number; y: number; bad: boolean } | null = null;
   const spot = S.tool !== 'walk' ? (S.kbCursor ? S.cursor : S.hover) : null;
   if (spot && m) {
     const [x, y] = spot;
-    const occupied = [...S.players.values()].some((q) => q.v.x === x && q.v.y === y);
+    const occupied = here().some((q) => q.v.x === x && q.v.y === y);
+    const rights = canBuildAt(is, x, y, m.v.fp, m.v.room);
     const bad = S.tool === 'build'
-      ? !!(placeDeny(is, x, y, S.selected) || occupied || !canBuildAt(is, x, y, m.v.fp))
-      : !!(removeDeny(is, x, y) || occupied || !canBuildAt(is, x, y, m.v.fp));
-    ring = { x, y, bad };
+      ? !!(placeDeny(g, x, y, S.selected) || occupied || !rights)
+      : !!(removeDeny(g, x, y) || occupied || !rights);
+    const [vx, vy] = toView(g.w, [x, y]);
+    ring = { x: vx, y: vy, bad };
   }
+  const v = <T extends { x: number; y: number }>(o: T): T => {
+    const [x, y] = toView(g.w, [o.x, o.y]);
+    return { ...o, x, y };
+  };
   R.draw({
-    island: is, players: [...S.players.values(), ...S.leaving], me: m, now, reduced, ring, crossed: S.crossed,
-    anims: S.anims, claim: S.claim, burst: S.burst, hearts: S.hearts, joinT0: S.joinT0,
-    pets: new Set(is.plots.filter((p) => p.pet && p.owner).map((p) => p.owner!.fp)),
+    island: viewGrid(), inside: myRoom() >= 0, enterT0: S.enterT0, rot: turns(),
+    players: [...here(), ...villagerHere(), ...S.leaving.filter((p) => p.v.room === myRoom())].map(inView), me: m && inView(m), now, reduced,
+    ring, crossed: S.crossed && v(S.crossed), anims: S.anims.map(v), claim: S.claim, burst: S.burst, hearts: S.hearts, joinT0: S.joinT0,
+    pets: new Map(is.plots.filter((p) => p.pet && p.owner).map((p) => [p.owner!.fp, p.pet!])),
+    night: isNight(),
+    weather: S.weather,
   });
 }
 
@@ -1078,6 +1492,24 @@ new ResizeObserver(() => {
 reducedMotion.addEventListener('change', () => (R.dirty = true));
 document.addEventListener('visibilitychange', () => (R.dirty = true));
 requestAnimationFrame(frame);
+
+// ---------- sound ----------
+
+{
+  const saved = store.get<{ effects: boolean; music: boolean }>('sofa.sound');
+  if (saved) setSound(saved.effects !== false, saved.music !== false);
+  const fx = $<HTMLInputElement>('sound-effects');
+  const music = $<HTMLInputElement>('sound-music');
+  fx.checked = sound.effects;
+  music.checked = sound.music;
+  fx.onchange = music.onchange = () => {
+    setSound(fx.checked, music.checked);
+    store.set('sofa.sound', { effects: fx.checked, music: music.checked });
+  };
+  // browsers allow sound only once the player has touched the page
+  addEventListener('pointerdown', () => void unlock(), { once: true });
+  addEventListener('keydown', () => void unlock(), { once: true });
+}
 
 // ---------- start ----------
 
@@ -1104,15 +1536,16 @@ addEventListener('hashchange', () => {
 const hook = {
   S,
   R,
+  sound,
   tile(x: number, y: number) {
-    const [sx, sy] = R.tileScreen(S.island!, x, y);
+    const [sx, sy] = R.tileScreen(viewGrid(), ...toView(grid().w, [x, y]));
     const r = canvas.getBoundingClientRect();
     return { x: r.left + sx, y: r.top + sy };
   },
   me: () => me()?.v,
   /** Where a character's body is drawn on screen. */
   playerSpot(id: string) {
-    const rp = S.players.get(id)!;
+    const rp = inView(S.players.get(id)!);
     R.useScreen();
     const [sx, sy] = R.P(rp.fx, rp.fy, rp.fz + 1);
     const r = canvas.getBoundingClientRect();
@@ -1121,6 +1554,8 @@ const hook = {
   players: () => [...S.players.values()].map((p) => p.v),
   settled: () => [...S.players.values()].every((p) => !p.path.length) && !S.anims.length,
   plots: (): Plot[] => S.island?.plots ?? [],
+  room: myRoom,
+  grid,
   send,
 };
 (window as unknown as { __sofa: typeof hook }).__sofa = hook;

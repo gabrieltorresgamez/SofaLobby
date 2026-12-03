@@ -42,6 +42,14 @@ export function contrast(a: string, b: string): number {
   return (x + 0.05) / (y + 0.05);
 }
 
+/** The night tint for terrain and building blocks: red at 78%, green at 82%, blue unchanged. */
+export function night(hex: string): string {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return '#' + [r * 0.78, g * 0.82, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+}
+/** At night, sides are shaded more gently: left at 92%, right at 84%. */
+export const NIGHT_SIDES: [number, number] = [0.92, 0.84];
+
 /** Scales a colour's brightness: sides of blocks use 0.85 (left) and 0.72 (right). */
 export function shade(hex: string, f: number): string {
   return '#' + [1, 3, 5].map((i) => Math.min(255, Math.round(parseInt(hex.slice(i, i + 2), 16) * f)).toString(16).padStart(2, '0')).join('');

@@ -1,19 +1,31 @@
 // The island, its generation and every game rule about tiles. Server and browser both use
 // these functions, so a rule exists once. Each rule has a test in tests/unit/island.test.ts.
 
-import { block, item, LIMITS, SIZES, type Size } from './content.ts';
+import { block, item, LIMITS, SIZES, WATER, type Size } from './content.ts';
 
 export interface Tile {
   b: string[]; // block names, bottom first; empty means water
   i?: string; // item on top
 }
 
+export type DoorMode = 'open' | 'bell' | 'locked';
+
+/** The room behind a plot's door: its own small grid of tiles, and who may come in. */
+export interface Room {
+  tiles: Tile[];
+  door: DoorMode;
+}
+
+/** A pet lives on its owner's plot and follows them. A wish is of the moment: it is not saved. */
+export interface Pet { kind: string; colour: string; wish?: string }
+
 export interface Plot {
   x: number; // top-left tile
   y: number;
   owner?: { fp: string; name: string; motto: string };
   friends: string[]; // key fingerprints with building rights
-  pet: boolean;
+  pet: Pet | null;
+  room: Room;
 }
 
 export interface Island {
@@ -25,6 +37,24 @@ export interface Island {
   plots: Plot[];
   progress: Record<string, number>;
   unlocked: string[];
+  bags: Record<string, Record<string, number>>; // rare items each player holds, by key fingerprint
+}
+
+/** Where the way out stands in every room, against the left wall. */
+export const EXIT: [number, number] = [0, 3];
+
+export function newRoom(): Room {
+  const tiles: Tile[] = Array.from({ length: LIMITS.room ** 2 }, () => ({ b: ['floor'] }));
+  tiles[EXIT[1] * LIMITS.room + EXIT[0]].i = 'exit';
+  return { tiles, door: 'bell' };
+}
+
+/**
+ * The island (room -1), or the room behind plot `room`'s door, as a grid the tile rules work on.
+ * Made fresh on each call, so it always reads the current plots and unlocks.
+ */
+export function gridOf(is: Island, room: number): Island {
+  return room < 0 ? is : { ...is, w: LIMITS.room, tiles: is.plots[room].room.tiles, plots: [] };
 }
 
 export const at = (is: Island, x: number, y: number): Tile | undefined =>
@@ -44,7 +74,12 @@ export function isShared(is: Island, x: number, y: number): boolean {
   return p < 0 || !is.plots[p].owner;
 }
 
-export function canBuildAt(is: Island, x: number, y: number, fp: string): boolean {
+/** Building rights at (x, y) on the island, or anywhere in plot `room`'s room. */
+export function canBuildAt(is: Island, x: number, y: number, fp: string, room = -1): boolean {
+  if (room >= 0) {
+    const r = is.plots[room];
+    return !!r.owner && (r.owner.fp === fp || r.friends.includes(fp));
+  }
   const p = plotAt(is, x, y);
   if (p < 0) return true;
   const plot = is.plots[p];
@@ -58,7 +93,25 @@ export function walkable(t: Tile | undefined): boolean {
 
 export const canStep = (a: Tile, b: Tile) => walkable(b) && Math.abs(height(a) - height(b)) <= 1;
 
-export type Deny = 'out' | 'water' | 'full' | 'item' | 'bridge' | 'locked' | 'unknown' | 'fixed' | 'bottom' | 'empty' | 'occupied';
+/** Nobody steps onto a one-way tile against its arrow. */
+export const withArrow = (b: Tile, dx: number, dy: number) => {
+  const d = b.i ? item(b.i)?.dir : undefined;
+  return !d || d[0] !== -dx || d[1] !== -dy;
+};
+
+/** Switches and open gates count as the item they are a state of. */
+export const base = (name: string) => item(name)?.of ?? name;
+
+export type Deny = 'out' | 'water' | 'full' | 'item' | 'bridge' | 'locked' | 'unknown' | 'fixed' | 'bottom' | 'empty' | 'occupied' | 'wall'
+  | 'edge' | 'room-water' | 'high';
+
+/** Which way a wall runs through (x, y) at the height of its top: 'x', 'y', or null when it is not between two wall blocks. */
+export function wallLine(is: Island, x: number, y: number): 'x' | 'y' | null {
+  const t = at(is, x, y);
+  if (!t) return null;
+  const wall = (dx: number, dy: number) => !!block(at(is, x + dx, y + dy)?.b[height(t)] ?? '')?.wall;
+  return wall(1, 0) && wall(-1, 0) ? 'x' : wall(0, 1) && wall(0, -1) ? 'y' : null;
+}
 
 /** Why `thing` cannot go on (x, y), or null when it can. Plot rights and occupancy are checked by the caller. */
 export function placeDeny(is: Island, x: number, y: number, thing: string): Deny | null {
@@ -66,12 +119,19 @@ export function placeDeny(is: Island, x: number, y: number, thing: string): Deny
   if (!t) return 'out';
   const b = block(thing);
   const it = item(thing);
-  if (!b && !it) return 'unknown';
-  if (it && (it.fixed || (it.unlock && !is.unlocked.includes(it.unlock)))) return 'locked';
+  if (!b && !it && thing !== WATER) return 'unknown';
+  if (it && (it.fixed || it.of || (it.unlock && !is.unlocked.includes(it.unlock)))) return 'locked';
   if (t.i) return 'item';
-  if (isWater(t)) return b?.onWater ? null : 'water';
+  if (thing === WATER) {
+    if (!is.plots.length) return 'room-water'; // gridOf gives a room no plots
+    return isWater(t) ? 'empty' : height(t) > 1 ? 'high' : null;
+  }
+  // a block fills water, except in the outer ring: the sea around the island stays
+  const edge = x === 0 || y === 0 || x === is.w - 1 || y === is.w - 1;
+  if (isWater(t)) return !b ? 'water' : edge && !b.onWater ? 'edge' : null;
   if (block(top(t))?.onWater) return 'bridge';
   if (b) return b.onWater ? 'water' : height(t) >= LIMITS.stack ? 'full' : null;
+  if (it?.inWall && !wallLine(is, x, y)) return 'wall';
   return null;
 }
 
@@ -88,7 +148,8 @@ export function removeDeny(is: Island, x: number, y: number): Deny | null {
 /** Applies a place that placeDeny allowed. */
 export function place(is: Island, x: number, y: number, thing: string) {
   const t = at(is, x, y)!;
-  if (block(thing)) t.b.push(thing);
+  if (thing === WATER) t.b = [];
+  else if (block(thing)) t.b.push(thing);
   else t.i = thing;
 }
 
@@ -135,7 +196,7 @@ export function findPath(
       const ni = ny * is.w + nx;
       if (!nt || prev[ni] >= 0) continue;
       // the start may be a seat (standing up); a seat is only entered as the last step of a sit
-      const ok = ni === endI && opts.seat ? Math.abs(height(ct) - height(nt)) <= 1 : canStep(ct, nt);
+      const ok = (ni === endI && opts.seat ? Math.abs(height(ct) - height(nt)) <= 1 : canStep(ct, nt)) && withArrow(nt, dx, dy);
       if (!ok) continue;
       prev[ni] = cur;
       if (ni === endI) {
@@ -194,7 +255,7 @@ export function generate(seed: number, size: Size, name: string, id: string): Is
       tiles.push(d > edge ? { b: [] } : { b: [d > edge - 2 ? 'sand' : 'grass'] });
     }
   }
-  const is: Island = { id, name, size, w, tiles, plots: [], progress: {}, unlocked: [] };
+  const is: Island = { id, name, size, w, tiles, plots: [], progress: {}, unlocked: [], bags: {} };
 
   // six plot sites, two rows of three around a central street with the notice board
   const rowW = 3 * S + 2 * colGap;
@@ -202,7 +263,7 @@ export function generate(seed: number, size: Size, name: string, id: string): Is
   const y0 = Math.round(c - rowGap / 2) - S;
   for (const row of [0, 1]) {
     for (const col of [0, 1, 2]) {
-      is.plots.push({ x: x0 + col * (S + colGap), y: y0 + row * (S + rowGap), friends: [], pet: false });
+      is.plots.push({ x: x0 + col * (S + colGap), y: y0 + row * (S + rowGap), friends: [], pet: null, room: newRoom() });
     }
   }
   const protectedTile = (x: number, y: number, m: number) =>
@@ -272,10 +333,10 @@ export function boardAt(is: Island): [number, number] {
   return [i % is.w, (i / is.w) | 0];
 }
 
-/** A free walkable tile near the board, for players to arrive on. */
-export function spawnTile(is: Island, taken: (x: number, y: number) => boolean): [number, number] {
-  const [bx, by] = boardAt(is);
-  for (let r = 1; r < is.w; r++) {
+/** The free walkable tile nearest to `near` (the notice board unless given), for players to arrive on. */
+export function spawnTile(is: Island, taken: (x: number, y: number) => boolean, near = boardAt(is)): [number, number] {
+  const [bx, by] = near;
+  for (let r = 0; r < is.w; r++) {
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
       const x = bx + dx, y = by + dy;

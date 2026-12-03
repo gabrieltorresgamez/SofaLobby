@@ -4,43 +4,65 @@
 //   create  {key, char, name, size}         start a new island; the sender becomes its host
 //   load    {key, char, save}               start an island from a save file; the sender becomes its host
 //   join    {key, char, code}               join a running island by its code
-//   walk    {x, y}                          walk to a tile
+//   walk    {x, y}                          walk to a tile (on the island, or in the room the sender is in)
 //   sit     {x, y}                          walk to a sofa or bench and sit on it
 //   place   {x, y, thing}                   put a block or item on a tile
 //   remove  {x, y}                          take the top block or item off a tile
+//   enter   {x, y}                          go through the door at (x, y), standing next to it, into its plot's room
+//   exit    {}                              leave a room by its way out, standing next to it
+//   answer  {id, on}                        someone in a room opens the door to a player who rang (on), or not
+//   door    {mode}                          plot owner: open, bell or locked
+//   out     {id}                            plot owner: send a player out of their room
 //   undo    {}                              take back the sender's own last place or remove
-//   chat    {text, mode, to?}               mode: say (within 8 tiles), shout (everyone), whisper (to one player id)
+//   chat    {text, mode, to?}               mode: say (within 8 tiles, or the same room), shout (everyone), whisper (to one player id)
 //   typing  {on}                            show or hide the typing bubble
 //   act     {kind}                          wave or dance
 //   char    {char}                          change name, looks or motto
 //   claim   {plot}                          claim a free plot site as home
 //   rights  {id, on}                        plot owner grants or removes building rights for a player
-//   adopt   {}                              adopt the pet at the notice board
+//   adopt   {kind, colour}                  adopt a pet at the notice board
+//   use     {x, y}                          flip the switch at (x, y), standing next to it
+//   offer   {id, give, want}                offer a player a trade of rare items; either may be "" (a gift, or a wish)
+//   deal    {id, on}                        accept (on) or turn down the offer from player id
 //   kick    {id} / ban {id}                 host only
 //   nobuild {id, on}                        host only: switch building off or on for a player
 //   free    {plot}                          host only: free a plot
 //   hand    {plot, id}                      host only: hand a plot to a player (lost key)
 //   relink  {}                              host only: replace the island link
 //   save    {}                              host only: ask for the save file
+//   weather {city}                          host only: the island's weather follows this city ("" turns it off)
 //
 // Server → browser. The server stamps the sender on everything it passes on.
-//   welcome {you, code, host, island, players}   the whole island once; after that only changes
+//   welcome {you, code, host, island, players, villager, weather}   the whole island once, without the rooms' contents or anyone's
+//                                                 bag (bags come with each player); after that only changes
+//
+//   A room is private to the players in it: only they get its tiles, its tile changes and where everyone in it
+//   stands. The others see someone go through a door (moved with x 0, y 0), nothing more.
 //   fail    {reason, cap?}                        joining failed or the player was removed; the socket closes
 //   joined  {player} / left {id}
 //   player  {player}                              a player's looks, flags or idle state changed
-//   moved   {id, x, y, sit}                       each browser animates the walk itself
-//   tile    {x, y, tile, by}                      a tile changed
+//   moved   {id, x, y, sit, room, jump?}          each browser animates the walk itself; room -1 is the island;
+//                                                 jump: on to the next teleporter, not walked
+//   room    {room, tiles, players}                to a player coming into a room: its tiles and who is where in it
+//   tile    {x, y, room, tile, by}                a tile changed, on the island (room -1) or in a room
+//   ring    {id, name, on}                        to the players in a room: someone rang (on), or the ring is over
 //   chat    {from, name, text, mode, to?}         only sent to players who can hear it
 //   typing  {id, on} / act {id, kind}
-//   plots   {plots}
+//   plots   {plots}                               owners, friends, pets and doors; rooms' tiles are left empty
 //   requests {progress, unlocked, done?}          done = a request that just finished
 //   deny    {reason, x?, y?, name?}               an action was refused; reason says why
 //   save    {save} / autosave {save}              to the host only
 //   code    {code}                                the new island link, to everyone
 //   host    {}                                    you are the host (after a reconnect)
+//   villager {villager}                           a visiting villager came, moved, counted progress, or left (null)
+//   gift    {item, from}                          a villager gave you a rare item
+//   offer   {from, give, want}                    a player offers you a trade
+//   traded  {with, got, gave}                     a trade went through
+//   weather {kind}                                clear, clouds, fog, rain, snow or storm; null when off
+//   weather-city {city}                           to the host only: the city the weather follows ("" when off)
 
-import { COLOURS, HATS, LIMITS, SIZES, SKIN_TONES, type Size } from './content.ts';
-import type { Island, Plot, Tile } from './island.ts';
+import { COLOURS, HATS, LIMITS, PET_COLOURS, PETS, RARES, SIZES, SKIN_TONES, type Size } from './content.ts';
+import type { DoorMode, Island, Plot, Tile } from './island.ts';
 
 export interface Char { name: string; skin: number; colour: string; hat: string; motto: string }
 
@@ -53,31 +75,43 @@ export interface PlayerView extends Char {
   idle: boolean;
   host: boolean;
   noBuild: boolean;
+  room: number; // -1 on the island, else the plot whose room they are in
+  bag: Record<string, number>; // rare items held, for trading
 }
+
+/** A visiting villager, wandering shared land with one ask for the island. */
+export interface Villager { name: string; x: number; y: number; ask: string; n: number }
 
 export type ClientMsg =
   | { type: 'create'; key: string; char: Char; name: string; size: Size }
   | { type: 'load'; key: string; char: Char; save: unknown }
   | { type: 'join'; key: string; char: Char; code: string }
-  | { type: 'walk' | 'sit' | 'remove'; x: number; y: number }
+  | { type: 'walk' | 'sit' | 'remove' | 'enter' | 'use'; x: number; y: number }
   | { type: 'place'; x: number; y: number; thing: string }
-  | { type: 'undo' | 'adopt' | 'relink' | 'save' }
+  | { type: 'undo' | 'relink' | 'save' | 'exit' }
+  | { type: 'adopt'; kind: string; colour: string }
   | { type: 'chat'; text: string; mode: 'say' | 'shout' | 'whisper'; to?: string }
   | { type: 'typing'; on: boolean }
   | { type: 'act'; kind: 'wave' | 'dance' }
   | { type: 'char'; char: Char }
   | { type: 'claim' | 'free'; plot: number }
-  | { type: 'rights' | 'nobuild'; id: string; on: boolean }
-  | { type: 'kick' | 'ban'; id: string }
-  | { type: 'hand'; plot: number; id: string };
+  | { type: 'rights' | 'nobuild' | 'answer'; id: string; on: boolean }
+  | { type: 'kick' | 'ban' | 'out'; id: string }
+  | { type: 'door'; mode: DoorMode }
+  | { type: 'hand'; plot: number; id: string }
+  | { type: 'offer'; id: string; give: string; want: string }
+  | { type: 'deal'; id: string; on: boolean }
+  | { type: 'weather'; city: string };
 
 export type ServerMsg =
-  | { type: 'welcome'; you: string; code: string; host: boolean; island: Island; players: PlayerView[] }
+  | { type: 'welcome'; you: string; code: string; host: boolean; island: Island; players: PlayerView[]; villager: Villager | null; weather: string | null }
   | { type: 'fail'; reason: FailReason; cap?: number; detail?: string }
   | { type: 'joined' | 'player'; player: PlayerView }
   | { type: 'left'; id: string }
-  | { type: 'moved'; id: string; x: number; y: number; sit: boolean }
-  | { type: 'tile'; x: number; y: number; tile: Tile; by: string }
+  | { type: 'moved'; id: string; x: number; y: number; sit: boolean; room: number; jump?: boolean } // jump: by teleporter
+  | { type: 'room'; room: number; tiles: Tile[]; players: PlayerView[] }
+  | { type: 'tile'; x: number; y: number; room: number; tile: Tile; by: string }
+  | { type: 'ring'; id: string; name: string; on: boolean }
   | { type: 'chat'; from: string; name: string; text: string; mode: 'say' | 'shout' | 'whisper'; to?: string }
   | { type: 'typing'; id: string; on: boolean }
   | { type: 'act'; id: string; kind: 'wave' | 'dance' }
@@ -86,7 +120,13 @@ export type ServerMsg =
   | { type: 'deny'; reason: string; x?: number; y?: number; name?: string }
   | { type: 'save' | 'autosave'; save: unknown }
   | { type: 'code'; code: string }
-  | { type: 'host' };
+  | { type: 'host' }
+  | { type: 'villager'; villager: Villager | null }
+  | { type: 'gift'; item: string; from: string }
+  | { type: 'offer'; from: string; give: string; want: string }
+  | { type: 'traded'; with: string; got: string; gave: string }
+  | { type: 'weather'; kind: string | null }
+  | { type: 'weather-city'; city: string };
 
 export type FailReason = 'invalid' | 'closed' | 'full' | 'removed' | 'name' | 'save' | 'busy' | 'elsewhere';
 
@@ -123,8 +163,11 @@ const SHAPES: Record<string, Record<string, V>> = {
   walk: { x: coord, y: coord },
   sit: { x: coord, y: coord },
   remove: { x: coord, y: coord },
+  enter: { x: coord, y: coord },
+  use: { x: coord, y: coord },
   place: { x: coord, y: coord, thing: str(32, 1) },
-  undo: {}, adopt: {}, relink: {}, save: {},
+  undo: {}, relink: {}, save: {}, exit: {},
+  adopt: { kind: oneOf(() => PETS.map((k) => k.name)), colour: oneOf(() => PET_COLOURS.map((c) => c.name)) },
   chat: { text: str(LIMITS.chat, 1), mode: oneOf(() => ['say', 'shout', 'whisper']) },
   typing: { on: bool },
   act: { kind: oneOf(() => ['wave', 'dance']) },
@@ -133,9 +176,15 @@ const SHAPES: Record<string, Record<string, V>> = {
   free: { plot: int(0, LIMITS.plots - 1) },
   rights: { id: re(ID_RE), on: bool },
   nobuild: { id: re(ID_RE), on: bool },
+  answer: { id: re(ID_RE), on: bool },
+  out: { id: re(ID_RE) },
+  door: { mode: oneOf(() => ['open', 'bell', 'locked']) },
   kick: { id: re(ID_RE) },
   ban: { id: re(ID_RE) },
   hand: { plot: int(0, LIMITS.plots - 1), id: re(ID_RE) },
+  offer: { id: re(ID_RE), give: oneOf(() => ['', ...RARES()]), want: oneOf(() => ['', ...RARES()]) },
+  deal: { id: re(ID_RE), on: bool },
+  weather: { city: str(60) },
 };
 
 /**

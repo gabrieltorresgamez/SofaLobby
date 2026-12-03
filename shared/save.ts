@@ -9,24 +9,65 @@
 //     "size": "small" | "medium" | "large",
 //     "tiles": ["grass", "", "grass,stone|tree", ...],   row by row; blocks bottom first by name,
 //                                                         "|" then the item; "" is water
-//     "plots": [{ "x", "y", "owner": {"fp", "name", "motto"}?, "friends": ["<fp>"], "pet": false } × 6],
+//     "plots": [{ "x", "y", "owner": {"fp", "name", "motto"}?, "friends": ["<fp>"], "pet": null | {"kind", "colour"},
+//                 "room": { "tiles": [8 × 8 tiles as above, never water], "door": "open" | "bell" | "locked" } } × 6],
 //     "progress": { "<request id>": count },
-//     "unlocked": ["fence", ...]
+//     "unlocked": ["fence", ...],
+//     "bags": { "<fp>": { "<rare item>": count } }    rare items each player holds
 //   }
 // }
 //
 // Blocks and items are stored by name, so a save still loads after new ones are added.
+// Older versions still load: UPGRADES lifts a file one version at a time, then it is checked as the current one.
+// Version 1 (before rooms) gets an empty room with a doorbell on each plot. Version 2 had a yes-or-no pet (now an
+// orange dog) and no bags.
 // It holds names, mottos, plots and key fingerprints. It never holds chat.
 
-import { block, item, LIMITS, REQUESTS, SIZES, type Size } from './content.ts';
-import type { Island, Plot, Tile } from './island.ts';
+import { BAG_MAX, block, item, LIMITS, PET_COLOURS, PETS, REQUESTS, SIZES, type Size } from './content.ts';
+import { EXIT, newRoom, type DoorMode, type Island, type Plot, type Tile } from './island.ts';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 3;
 
 export interface SaveFile {
   game: 'sofa-lobby';
   version: number;
-  island: Omit<Island, 'tiles' | 'w'> & { tiles: string[] };
+  island: Omit<Island, 'tiles' | 'w' | 'plots'> & { tiles: string[]; plots: (Omit<Plot, 'room'> & { room?: { tiles: string[]; door: DoorMode } })[] };
+}
+
+const enc = (t: Tile) => t.b.join(',') + (t.i ? '|' + t.i : '');
+
+/**
+ * Each step takes an island from the version it is keyed by to the next. Steps run on untrusted data before any
+ * check, so they only add what the next version needs, and leave anything odd for the checks to refuse.
+ */
+const UPGRADES: Record<number, (island: Record<string, unknown>) => void> = {
+  1: (s) => {
+    for (const p of Array.isArray(s.plots) ? s.plots : []) {
+      if (p && typeof p === 'object') p.room = { tiles: newRoom().tiles.map(enc), door: 'bell' };
+    }
+  },
+  2: (s) => {
+    for (const p of Array.isArray(s.plots) ? s.plots : []) {
+      if (p && typeof p === 'object' && typeof p.pet === 'boolean') p.pet = p.pet ? { kind: 'dog', colour: 'orange' } : null;
+    }
+    s.bags = {};
+  },
+};
+
+/** One stored tile, or what is damaged about it. */
+function dec(raw: unknown): Tile | string {
+  if (typeof raw !== 'string' || raw.length > 200) return 'tile';
+  const [blocks, it, extra] = raw.split('|');
+  const b = blocks ? blocks.split(',') : [];
+  if (extra !== undefined || b.length > LIMITS.stack) return 'tile';
+  if (b.some((n) => !block(n))) return 'unknown block in a tile';
+  if (b.slice(0, -1).some((n) => block(n)!.onWater) || (b.length > 1 && block(b[0])!.onWater)) return 'bridge';
+  const t: Tile = { b };
+  if (it !== undefined) {
+    if (!item(it) || !b.length) return 'unknown item in a tile';
+    t.i = it;
+  }
+  return t;
 }
 
 const FP = /^[0-9a-f]{64}$/;
@@ -39,10 +80,13 @@ export function toSave(is: Island): SaveFile {
       id: is.id,
       name: is.name,
       size: is.size,
-      tiles: is.tiles.map((t) => t.b.join(',') + (t.i ? '|' + t.i : '')),
-      plots: is.plots.map((p) => structuredClone(p)),
+      tiles: is.tiles.map(enc),
+      plots: is.plots.map((p) => ({
+        ...structuredClone(p), pet: p.pet && { kind: p.pet.kind, colour: p.pet.colour }, room: { tiles: p.room.tiles.map(enc), door: p.room.door },
+      })),
       progress: { ...is.progress },
       unlocked: [...is.unlocked],
+      bags: structuredClone(is.bags),
     },
   };
 }
@@ -51,14 +95,15 @@ export function toSave(is: Island): SaveFile {
 export function fromSave(data: unknown): Island | string {
   const d = data as SaveFile;
   if (!d || typeof d !== 'object' || d.game !== 'sofa-lobby') return "It isn't a Sofa Lobby save file.";
-  if (d.version !== SAVE_VERSION) {
+  if (!Number.isInteger(d.version) || d.version < 1 || d.version > SAVE_VERSION) {
     return typeof d.version === 'number' && d.version > SAVE_VERSION
       ? `It comes from a newer version of the game (save version ${d.version}).`
       : 'It has a save version this game does not know.';
   }
-  const s = d.island;
   const bad = (why: string) => `The file is damaged: ${why}.`;
-  if (!s || typeof s !== 'object') return bad('no island');
+  if (!d.island || typeof d.island !== 'object') return bad('no island');
+  const s = structuredClone(d.island) as SaveFile['island']; // upgraded on a copy: the caller's file stays as it was
+  for (let v = d.version; v < SAVE_VERSION; v++) UPGRADES[v](s as unknown as Record<string, unknown>);
   if (typeof s.id !== 'string' || !/^[0-9a-f]{32}$/.test(s.id)) return bad('island id');
   if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > LIMITS.islandName) return bad('island name');
   if (typeof s.size !== 'string' || !Object.hasOwn(SIZES, s.size)) return bad('island size');
@@ -67,20 +112,12 @@ export function fromSave(data: unknown): Island | string {
 
   const tiles: Tile[] = [];
   for (const raw of s.tiles) {
-    if (typeof raw !== 'string' || raw.length > 200) return bad('tile');
-    const [blocks, it, extra] = raw.split('|');
-    const b = blocks ? blocks.split(',') : [];
-    if (extra !== undefined || b.length > LIMITS.stack) return bad('tile');
-    if (b.some((n) => !block(n))) return bad(`unknown block in a tile`);
-    if (b.slice(0, -1).some((n) => block(n)!.onWater) || (b.length > 1 && block(b[0])!.onWater)) return bad('bridge');
-    const t: Tile = { b };
-    if (it !== undefined) {
-      if (!item(it) || !b.length) return bad('unknown item in a tile');
-      t.i = it;
-    }
+    const t = dec(raw);
+    if (typeof t === 'string') return bad(t);
     tiles.push(t);
   }
   if (tiles.filter((t) => t.i === 'board').length !== 1) return bad('notice board');
+  if (tiles.some((t) => t.i === 'exit')) return bad('way out on the island');
 
   if (!Array.isArray(s.plots) || s.plots.length !== LIMITS.plots) return bad('plots');
   const plots: Plot[] = [];
@@ -88,8 +125,22 @@ export function fromSave(data: unknown): Island | string {
     if (!p || typeof p !== 'object') return bad('plot');
     if (![p.x, p.y].every((v) => Number.isInteger(v) && v >= 0 && v <= w - LIMITS.plotSize)) return bad('plot position');
     if (!Array.isArray(p.friends) || p.friends.length > 50 || !p.friends.every((f) => typeof f === 'string' && FP.test(f))) return bad('plot friends');
-    if (typeof p.pet !== 'boolean') return bad('plot pet');
-    const plot: Plot = { x: p.x, y: p.y, friends: [...p.friends], pet: p.pet };
+    const pet = p.pet as unknown as Record<string, unknown> | null;
+    if (pet !== null && (!pet || typeof pet !== 'object' || !PETS.some((k) => k.name === pet.kind) || !PET_COLOURS.some((c) => c.name === pet.colour))) return bad('plot pet');
+    const r = p.room;
+    if (!r || typeof r !== 'object' || !['open', 'bell', 'locked'].includes(r.door)) return bad('room door');
+    if (!Array.isArray(r.tiles) || r.tiles.length !== LIMITS.room ** 2) return bad('room tile count');
+    const rt: Tile[] = [];
+    for (const raw of r.tiles) {
+      const t = dec(raw);
+      if (typeof t === 'string') return bad(`room ${t}`);
+      if (!t.b.length || t.i === 'board') return bad('room tile');
+      rt.push(t);
+    }
+    const exit = EXIT[1] * LIMITS.room + EXIT[0];
+    if (rt.some((t, i) => (t.i === 'exit') !== (i === exit))) return bad('room way out');
+    const room = { tiles: rt, door: r.door };
+    const plot: Plot = { x: p.x, y: p.y, friends: [...p.friends], pet: pet && { kind: pet.kind as string, colour: pet.colour as string }, room };
     if (p.owner !== undefined) {
       const o = p.owner;
       if (!o || typeof o.fp !== 'string' || !FP.test(o.fp)) return bad('plot owner');
@@ -110,5 +161,18 @@ export function fromSave(data: unknown): Island | string {
   }
   if (!Array.isArray(s.unlocked) || s.unlocked.length > 100 || !s.unlocked.every((u) => typeof u === 'string' && u.length <= 32)) return bad('unlocked');
 
-  return { id: s.id, name: s.name.trim(), size: s.size as Size, w, tiles, plots, progress, unlocked: [...new Set(s.unlocked)] };
+  const bags: Island['bags'] = {};
+  const raw = s.bags as unknown;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length > 500) return bad('bags');
+  for (const [fp, bag] of Object.entries(raw)) {
+    if (!FP.test(fp) || !bag || typeof bag !== 'object' || Array.isArray(bag)) return bad('bags');
+    const clean: Record<string, number> = {};
+    for (const [name, n] of Object.entries(bag as Record<string, number>)) {
+      if (!item(name)?.rare || !Number.isInteger(n) || n < 1 || n > BAG_MAX) return bad('bags');
+      clean[name] = n;
+    }
+    bags[fp] = clean;
+  }
+
+  return { id: s.id, name: s.name.trim(), size: s.size as Size, w, tiles, plots, progress, unlocked: [...new Set(s.unlocked)], bags };
 }

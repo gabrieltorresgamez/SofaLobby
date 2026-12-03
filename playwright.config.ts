@@ -26,10 +26,11 @@ export default defineConfig({
   fullyParallel: true,
   workers: process.env.CI ? 2 : 4,
   reporter: [['list']],
-  use: { trace: 'retain-on-failure' },
+  // ponytail: no trace screenshots; the canvas animates every frame, so filming it slows parallel runs about fivefold. Turn them on to debug a drawing problem
+  use: { trace: { mode: 'retain-on-failure', screenshots: false, snapshots: true } },
   globalSetup: './tests/e2e/global-setup.ts',
   webServer: [
-    serve(8790, { MAX_ISLANDS: 500, RATE_BURST: 80 }, 'server.log'),
+    serve(8790, { MAX_ISLANDS: 500, RATE_BURST: 80, PUBLIC_URL: 'http://localhost:8790' }, 'server.log'),
     serve(8791, { MAX_PLAYERS: 2, ISLAND_EXPIRY_SECONDS: 1, AUTOSAVE_SECONDS: 1 }, 'server-small.log'),
   ],
 });

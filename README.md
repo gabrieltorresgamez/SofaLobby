@@ -1,8 +1,12 @@
 # Sofa Lobby
 
+![A small island by the sea with a wooden house, trees and a fenced flower garden. Three players chat, two of them on a red sofa.](client/public/preview.png)
+
 A small blocky island that 2–6 friends build together in the browser. One person creates the island and shares its link. The others join from any device. The full plan is in [PLAN.md](PLAN.md).
 
 There is no database. The server keeps each running island in memory only. The host keeps the island as a save file, and the host's browser also keeps an autosave.
+
+On the island, players build with blocks, water and furniture, sit together, chat in speech bubbles and keep a pet that makes small wishes. A plot owner has a room behind their door. Gates, switches, teleporters and one-way tiles let players make little games. Villagers visit with a wish for the island and thank everyone with rare golden items, which players trade. Night follows each player's own clock. The host can let the weather follow a real city, and everyone can turn the view and switch sound and music on or off.
 
 ## Run it
 
@@ -34,8 +38,13 @@ All settings are environment variables. Every one is optional.
 | `IDLE_SECONDS` | 120 | When a quiet player shows "zzz" |
 | `RATE_PER_SECOND` | 15 | Messages per second one connection may send, on average |
 | `RATE_BURST` | 40 | Messages one connection may send in a burst |
+| `PET_WISH_SECONDS` | 120 | How long a pet waits after a wish comes true before it wishes again |
+| `VILLAGER_SECONDS` | 300 | Time between villager visits. The first one comes after a fifth of this |
+| `PUBLIC_URL` | none | The address people open, such as `https://sofa.example.com`. Link previews in chat apps need it. Without it, the preview and search links stay relative, and many apps then show no picture |
 
-The server log holds events only: start, island created, island dropped and rejected messages. It never holds names, mottos, chat or addresses.
+The server log holds events only: start, island created, island dropped, rejected messages and failed weather lookups. It never holds names, mottos, chat, cities or addresses.
+
+Weather is off unless the host turns it on in the menu. Then the server, and never a browser, asks [Open-Meteo](https://open-meteo.com/) about the host's city: once to find it, then for the current weather every 15 minutes while someone plays. The free Open-Meteo API is for non-commercial use, with credit to "Weather data by Open-Meteo.com" and "Location data based on GeoNames". The menu shows both credits. The container needs outbound HTTPS for this. Without it, the weather just stays off.
 
 ## Pangolin
 
@@ -44,11 +53,16 @@ Sofa Lobby needs one HTTPS resource in Pangolin. Steps:
 1. Add an HTTP resource with a subdomain, for example `sofa.example.com`.
 2. Point its target at the container: the Docker host and port 8080, over plain HTTP.
 3. Turn off Pangolin authentication for this resource. Friends open the island link without a Pangolin login. If the resource requires a login, the link does not work for them.
-4. Optional: add a passcode or a share link in Pangolin as an extra gate in front of the game.
+4. Optional: add a passcode or a share link in Pangolin as an extra gate in front of the game. Chat apps then cannot load the page, so shared links show no preview.
+5. Set `PUBLIC_URL` to the resource's address, for example `https://sofa.example.com`.
 
 WebSockets pass through Pangolin with no extra setup. The server counts rate limits per connection, so it does not depend on proxy headers.
 
 Confirm the exact names of these options in your installed Pangolin version. They were not checked against a live Pangolin.
+
+## Privacy
+
+The privacy notice is at `/privacy/`, from `client/public/privacy/index.html`. It describes this deployment: the Pangolin logs and country check, the server in Switzerland, the optional weather lookups at Open-Meteo and the operator's contact. If you run the game somewhere else, or change what it stores, update the notice.
 
 ## Develop
 
@@ -61,11 +75,16 @@ npm run test:all   # typecheck, unit and browser tests
 
 To run the browser tests against the Docker image instead of local Node, build the image as `sofa-lobby:test` and set `E2E_DOCKER=1`.
 
+The picture at the top, which is also the link preview, comes from `node scripts/preview.mjs` while the game runs on port 8080. Run it again when the look changes.
+
 Layout:
 
 - `shared/`: content lists, island rules, message list and save file layout, used by both sides
 - `server/`: the game server: running islands and every server check
 - `client/`: the game page: canvas drawing, screens and input
 - `tests/unit/`, `tests/e2e/`: the tests
+- `scripts/preview.mjs`: renders the preview picture
 
-Content is data. To add a block, item, hat or request, add one entry to its list in `shared/content.ts`. Saves store blocks and items by name, so old saves still load after you add new ones.
+Content is data. To add a block, item, hat, request, pet, pet wish, villager or villager wish, add one entry to its list in `shared/content.ts`. Saves store blocks and items by name, so old saves still load after you add new ones.
+
+When the save format itself changes, raise `SAVE_VERSION` in `shared/save.ts` and add one step to `UPGRADES` that lifts the previous version. Older files then go through each step before they are checked. The save is at version 3: version 1 had no rooms, and version 2 had a yes-or-no pet and no bags.

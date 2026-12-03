@@ -5,7 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#8fcf5a">
   <meta name="referrer" content="no-referrer">
-  <title>Sofa Lobby</title>
+  <title>Sofa Lobby: build an island with friends</title>
+  <meta name="description" content="Build a little island with friends, right in the browser: houses, gardens, chat in speech bubbles and sofas to sit on together. No account and no download.">
+  <!-- the server puts PUBLIC_URL in place of https://sofa-lobby.invalid; link previews need absolute addresses -->
+  <link rel="canonical" href="https://sofa-lobby.invalid/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Sofa Lobby">
+  <meta property="og:title" content="Sofa Lobby: build an island with friends">
+  <meta property="og:description" content="Build a little island with friends, right in the browser: houses, gardens, chat in speech bubbles and sofas to sit on together. No account and no download.">
+  <meta property="og:url" content="https://sofa-lobby.invalid/">
+  <meta property="og:image" content="https://sofa-lobby.invalid/preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A small island by the sea with a wooden house, trees and a fenced flower garden. Three players chat, two of them on a red sofa.">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./main.ts"></script>
@@ -15,6 +28,7 @@
 
   <section id="character" class="screen" hidden aria-labelledby="char-title">
     <form class="panel" id="char-form" novalidate>
+      <p class="intro"><strong>Sofa Lobby</strong> is a little island you build and chat on with friends, right in the browser. First, make your character.</p>
       <h1 id="char-title">Your character</h1>
       <canvas id="char-preview" width="96" height="112" aria-hidden="true"></canvas>
       <label class="field">Name <input id="char-name" maxlength="16" required autocomplete="nickname" spellcheck="false"></label>
@@ -24,12 +38,14 @@
       <fieldset><legend>Hat</legend><div class="choices" id="hats"></div></fieldset>
       <label class="field">Motto <span class="hint">Shown when someone taps you</span><input id="char-motto" maxlength="40" autocomplete="off"></label>
       <button class="main" type="submit">Done</button>
+      <p class="fine"><a href="/privacy/" target="_blank">Privacy notice<span class="visually-hidden"> (opens in a new tab)</span></a></p>
     </form>
   </section>
 
   <section id="start" class="screen" hidden aria-labelledby="logo">
     <div class="panel">
       <h1 class="logo" id="logo">Sofa Lobby</h1>
+      <p class="intro">Build a little island with friends: houses, gardens, chat and sofas to sit on together.</p>
       <div class="me-row">
         <canvas id="start-me" width="44" height="52" aria-hidden="true"></canvas>
         <span id="start-name"></span>
@@ -50,12 +66,13 @@
         <input type="file" id="load-file" accept=".json,application/json" hidden>
         <button type="button" id="continue" hidden>Continue from the autosave</button>
       </div>
+      <p class="fine"><a href="/privacy/" target="_blank">Privacy notice<span class="visually-hidden"> (opens in a new tab)</span></a></p>
     </div>
   </section>
 
   <div id="hud" hidden>
     <header class="top">
-      <h1 id="island-title"><span id="island-name-label"></span><span id="star" hidden aria-label="Star: every request done">★</span></h1>
+      <h1 id="island-title"><span id="island-name-label"></span><span id="star" hidden aria-label="Star: every request done">★</span><span id="weather-chip" hidden></span></h1>
       <button id="menu-btn" aria-haspopup="dialog">Menu</button>
     </header>
     <nav class="side left" aria-label="Tools">
@@ -66,9 +83,10 @@
     <div class="side right">
       <button id="zoom-in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
       <button id="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+      <button id="turn" aria-label="Turn the view" title="Turn the view (Q and E)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4v4h-4" /></svg></button>
       <button id="undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3" /></svg>Undo</button>
     </div>
-    <div id="prompt" hidden><button class="main" id="prompt-btn" type="button"></button></div>
+    <div id="prompt" hidden><p id="prompt-text" hidden></p><button class="main" id="prompt-btn" type="button"></button><button id="prompt-no" type="button" hidden>Not now</button></div>
     <div id="hint" hidden role="status"><p id="hint-text"></p><button id="hint-skip" type="button">Skip</button></div>
     <section id="chat" hidden aria-label="Chat">
       <ol id="log" aria-live="polite" aria-label="Chat log"></ol>
@@ -99,7 +117,27 @@
     <div class="dialog-head"><h2 id="menu-title">Menu</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
     <h3>Players</h3>
     <ul id="player-list" class="rows"></ul>
+    <fieldset id="room-door" hidden>
+      <legend>Your room's door</legend>
+      <div class="choices sizes" id="door-modes"></div>
+    </fieldset>
     <div id="host-plots"><h3>Plots</h3><ul id="plot-list" class="rows"></ul></div>
+    <section id="weather" aria-labelledby="weather-title">
+      <h3 id="weather-title">Weather</h3>
+      <p id="weather-now">The island has sunshine of its own.</p>
+      <form id="weather-form" class="host-only">
+        <label for="weather-city">The weather follows this city</label>
+        <p class="note" id="weather-note">Players never see the city, but the weather can hint at where you are. To look it up, this game's server sends the city name to Open-Meteo, and nothing about the players.</p>
+        <div class="row"><input id="weather-city" maxlength="60" autocomplete="off" aria-describedby="weather-note"><button type="submit">Use</button></div>
+        <button type="button" id="weather-off" hidden>Turn the weather off</button>
+      </form>
+      <p class="fine credits" id="weather-credits" hidden><a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com<span class="visually-hidden"> (opens in a new tab)</span></a> · <a href="https://www.geonames.org/" target="_blank" rel="noopener">Location data based on GeoNames<span class="visually-hidden"> (opens in a new tab)</span></a></p>
+    </section>
+    <fieldset id="sound">
+      <legend>Sound</legend>
+      <label class="check"><input type="checkbox" id="sound-effects"> Sound effects</label>
+      <label class="check"><input type="checkbox" id="sound-music"> Music</label>
+    </fieldset>
     <div class="stack">
       <button type="button" id="copy-link">Copy the island link</button>
       <button type="button" id="relink" class="host-only">Replace the island link</button>
@@ -108,6 +146,7 @@
       <button type="button" id="menu-char">Edit character</button>
       <button type="button" id="leave" class="ink">Leave the island</button>
     </div>
+    <p class="fine"><a href="/privacy/" target="_blank">Privacy notice<span class="visually-hidden"> (opens in a new tab)</span></a></p>
   </dialog>
 
   <dialog id="board" aria-labelledby="board-title">

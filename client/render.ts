@@ -3,16 +3,17 @@
 // Moving things (characters, pets, bubbles, effects) are drawn on top every frame, in depth order,
 // with the columns in front of them drawn again so blocks still hide what stands behind them.
 
-import { block, COLOURS, item, LIMITS, SKIN_TONES } from '../shared/content.ts';
-import { at, findPath, height, isWater, plotAt, walkable, type Island, type Plot } from '../shared/island.ts';
-import { INK, PANEL, shade } from '../shared/palette.ts';
+import { block, COLOURS, item, LIMITS, PET_COLOURS, SKIN_TONES, WATER as WATER_THING, WISHES } from '../shared/content.ts';
+import { at, findPath, height, isWater, plotAt, walkable, wallLine, type Island, type Pet, type Plot } from '../shared/island.ts';
+import { INK, night as nightTint, NIGHT_SIDES, PANEL, shade } from '../shared/palette.ts';
 import type { PlayerView } from '../shared/protocol.ts';
 
 export type XY = [number, number];
 const WATER = '#4a9fd8';
 const PLOT_GROUND = '#b9e58c';
 const LEAVES = '#5cbf68';
-const Z_WATER = -0.3;
+const Z_WATER = -0.3; // the foot of the land
+const Z_SURFACE = 0.7; // the water's surface, just under the grass, so a pond looks filled and not like a pit
 const SEAT_Z = 0.3;
 const STEP_MS = 120;
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -21,6 +22,12 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const easeOut = (t: number) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 5;
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const hash = (x: number, y: number) => (((x * 73856093) ^ (y * 19349663)) >>> 0) % 997;
+/** A well spread number in [0, 1) for each whole number, for where raindrops and snowflakes start. */
+const mix = (k: number) => {
+  let t = Math.imul(k ^ 0x9e3779b9, 0x85ebca6b);
+  t = Math.imul(t ^ (t >>> 13), 0xc2b2ae35);
+  return ((t ^ (t >>> 16)) >>> 0) / 4294967296;
+};
 
 interface Tween { from: number; to: number; t0: number; dur: number }
 const tween = (tw: Tween, now: number) => tw.from + (tw.to - tw.from) * easeOut((now - tw.t0) / tw.dur);
@@ -52,7 +59,9 @@ export interface RP {
 export interface Anim { kind: 'place' | 'remove'; x: number; y: number; z: number; thing: string; t0: number }
 
 export interface Scene {
-  island: Island;
+  island: Island; // the grid on view: the island, or the room the player is in
+  inside?: boolean; // a room: back walls and a dark backdrop instead of water
+  enterT0?: number; // when the view last changed between island and room, for a short fade
   players: RP[];
   me?: RP;
   now: number;
@@ -64,13 +73,19 @@ export interface Scene {
   burst?: { t0: number } | null;
   hearts?: { id: string; t0: number } | null;
   joinT0: number;
-  pets: Set<string>; // fingerprints whose plot has a pet
+  pets: Map<string, Pet>; // owners' fingerprints, and their pets
+  night?: boolean; // the viewer's own evening: terrain and buildings tinted, windows and lanterns lit
+  weather?: string | null; // clouds, fog and storms dim the land; rain and snow fall over it
+  rot?: number; // quarter turns of the view: the grid comes already turned, but arrows point the island's way
 }
+
+/** What keeps its day colours at night, so it stands out: flowers, lanterns, game parts and rare items. */
+const DAY_SHAPES = new Set(['flower', 'lantern', 'gate', 'switch', 'pad', 'arrow']);
 
 const zAt = (is: Island, x: number, y: number) => {
   const t = at(is, x, y);
   if (!t) return 0;
-  return isWater(t) ? Z_WATER : height(t) + (t.i && item(t.i)?.seat ? SEAT_Z : 0);
+  return isWater(t) ? Z_SURFACE : height(t) + (t.i && item(t.i)?.seat ? SEAT_Z : 0);
 };
 
 export function newRP(v: PlayerView, is: Island, now: number, joining: boolean): RP {
@@ -83,10 +98,11 @@ export function newRP(v: PlayerView, is: Island, now: number, joining: boolean):
 }
 
 /** Queue the walk to (x, y); each browser works the path out itself, so only the destination travels. */
-export function walkTo(rp: RP, is: Island, x: number, y: number, sit: boolean, now: number) {
+export function walkTo(rp: RP, is: Island, x: number, y: number, sit: boolean, now: number, jump = false) {
   const last = rp.path.length ? rp.path[rp.path.length - 1] : [rp.from[0], rp.from[1]] as XY;
   if (!rp.path.length) rp.stepT0 = now;
-  const path = findPath(is, last, [x, y], { seat: sit }) ?? [[x, y] as XY];
+  // a teleporter's jump is one step that is not walked: the character appears on the next teleporter
+  const path = jump ? [Object.assign([x, y] as XY, { jump: true })] : findPath(is, last, [x, y], { seat: sit }) ?? [[x, y] as XY];
   rp.path.push(...path);
   if (rp.act?.kind === 'dance') rp.act = null;
 }
@@ -94,11 +110,16 @@ export function walkTo(rp: RP, is: Island, x: number, y: number, sit: boolean, n
 /** Moves a character along its path: a plain two-frame hop per tile, 120 ms per tile, no easing. */
 export function advance(rp: RP, is: Island, now: number, reduced: boolean) {
   while (rp.path.length && now - rp.stepT0 >= STEP_MS) {
-    const [x, y] = rp.path.shift()!;
+    const step = rp.path.shift()!;
+    const [x, y] = step;
     const prev = rp.from;
     rp.from = [x, y, zAt(is, x, y)];
     rp.stepT0 += STEP_MS;
     if (rp.pet) Object.assign(rp.pet, { tx: prev[0], ty: prev[1] });
+    if (rp.pet && (step as { jump?: boolean }).jump) {
+      const [bx, by] = besideTile(is, x, y);
+      Object.assign(rp.pet, { x: bx, y: by, tx: bx, ty: by }); // the pet goes along
+    }
   }
   if (!rp.path.length) {
     rp.stepT0 = now;
@@ -106,7 +127,7 @@ export function advance(rp: RP, is: Island, now: number, reduced: boolean) {
     rp.hop = 0;
   } else {
     const [nx, ny] = rp.path[0];
-    const k = reduced ? 0 : (now - rp.stepT0) / STEP_MS;
+    const k = reduced || (rp.path[0] as { jump?: boolean }).jump ? 0 : (now - rp.stepT0) / STEP_MS;
     const nz = zAt(is, nx, ny);
     rp.fx = rp.from[0] + (nx - rp.from[0]) * k;
     rp.fy = rp.from[1] + (ny - rp.from[1]) * k;
@@ -119,6 +140,19 @@ export function advance(rp: RP, is: Island, now: number, reduced: boolean) {
     const step = Math.min(1, 16 / STEP_MS);
     p.x += Math.sign(p.tx - p.x) * Math.min(Math.abs(p.tx - p.x), step);
     p.y += Math.sign(p.ty - p.y) * Math.min(Math.abs(p.ty - p.y), step);
+  }
+}
+
+/** Puts a character straight on its tile with no walk: after changing rooms, or while out of sight. */
+export function snapRP(rp: RP, g: Island) {
+  const { x, y } = rp.v;
+  rp.path = [];
+  rp.from = [x, y, zAt(g, x, y)];
+  [rp.fx, rp.fy, rp.fz] = rp.from;
+  rp.hop = 0;
+  if (rp.pet) {
+    const [tx, ty] = besideTile(g, x, y);
+    Object.assign(rp.pet, { x: tx, y: ty, tx, ty });
   }
 }
 
@@ -144,6 +178,7 @@ export class Renderer {
   stepKey = '';
   motions: string[] = []; // which motions ran, so tests can see reduced motion at work
   terrainDraws = 0;
+  night = false;
   // what the current draw call projects with
   ox = 0;
   oy = 0;
@@ -199,8 +234,8 @@ export class Renderer {
         const [cx, cy] = this.P(x, y, 0);
         if (Math.abs(sx - cx) > this.tw / 2) continue;
         const t = is.tiles[y * is.w + x];
-        const zTop = isWater(t) ? Z_WATER : height(t) + (t.i ? (item(t.i)?.height ?? 0.3) : 0);
-        const zBot = isWater(t) ? Z_WATER : Z_WATER;
+        const zTop = isWater(t) ? Z_SURFACE : height(t) + (t.i ? (item(t.i)?.height ?? 0.3) : 0);
+        const zBot = isWater(t) ? Z_SURFACE : Z_WATER;
         const top = cy - zTop * this.bh;
         const bot = cy - zBot * this.bh;
         // column outline: diamond at the top, straight sides, diamond at the bottom
@@ -227,6 +262,11 @@ export class Renderer {
 
   draw(sc: Scene) {
     const { ctx, dpr } = this;
+    const night = !!sc.night && !sc.inside;
+    if (night !== this.night) {
+      this.night = night;
+      this.dirty = true; // colours switch at once: they never animate
+    }
     const anyRipple = sc.now - sc.joinT0 < 500;
     const key = sc.reduced || this.tw < 24 ? '' : `${Math.floor(sc.now / 800)}.${Math.floor(sc.now / 750)}.${Math.floor(sc.now / 1000)}`;
     const dxs = (this.cam.x - this.cam.y - (this.cacheCam.x - this.cacheCam.y)) * this.tw / 2;
@@ -240,12 +280,19 @@ export class Renderer {
     const oy = (this.cam.x + this.cam.y - (this.cacheCam.x + this.cacheCam.y)) * this.tw / 4;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.fillStyle = WATER;
+    ctx.fillStyle = sc.inside ? INK : this.night ? nightTint(WATER) : WATER;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    const fade = sc.reduced && anyRipple ? clamp01((sc.now - sc.joinT0) / 200) : 1;
+    // going through a door fades the new place in over 200 ms, with or without reduced motion
+    const fade = Math.min(sc.reduced && anyRipple ? clamp01((sc.now - sc.joinT0) / 200) : 1, clamp01((sc.now - (sc.enterT0 ?? -1e9)) / 200));
     ctx.globalAlpha = fade;
     ctx.drawImage(this.cache, Math.round((-this.M - ox) * dpr), Math.round((-this.M - oy) * dpr));
     ctx.globalAlpha = 1;
+    // grey weather dims the land, but not the characters drawn after it
+    const dim = sc.inside ? null : { clouds: 'rgba(42, 42, 51, 0.10)', storm: 'rgba(42, 42, 51, 0.22)', fog: 'rgba(255, 248, 231, 0.30)' }[sc.weather ?? ''];
+    if (dim) {
+      ctx.fillStyle = dim;
+      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.useScreen();
     this.drawMoving(sc);
@@ -266,8 +313,9 @@ export class Renderer {
     this.camY = this.cam.y;
     const Wc = this.W + 2 * this.M;
     const Hc = this.H + 2 * this.M;
-    const ripple = sc.now - sc.joinT0 < 500 && !sc.reduced;
+    const ripple = sc.now - sc.joinT0 < 500 && !sc.reduced && !sc.inside;
     const mid = is.w / 2;
+    if (sc.inside) this.walls(c, is.w);
     for (let s = 0; s <= 2 * is.w - 2; s++) {
       for (let x = Math.max(0, s - is.w + 1); x <= Math.min(s, is.w - 1); x++) {
         const y = s - x;
@@ -287,6 +335,68 @@ export class Renderer {
     }
   }
 
+  /** A room's two back walls, along its far edges, in room-wall cream. */
+  walls(c: CanvasRenderingContext2D, w: number) {
+    const colour = block('wall')!.colour;
+    const h = 1 + 2.8 - Z_WATER;
+    this.box(c, (w - 1) / 2, -0.6, Z_WATER, w, 0.2, h, colour, { outline: this.outlines });
+    this.box(c, -0.6, (w - 1.2) / 2, Z_WATER, 0.2, w + 0.2, h, colour, { outline: this.outlines });
+  }
+
+  /**
+   * Rain or snow over the island, under the names and bubbles. It moves in steps, eight a second, like the trees,
+   * and does not fall at all with reduced motion: the word in the title bar says what the weather is.
+   */
+  fall(c: CanvasRenderingContext2D, sc: Scene) {
+    const kind = sc.weather;
+    if (sc.inside || sc.reduced || (kind !== 'rain' && kind !== 'snow' && kind !== 'storm')) return;
+    const step = Math.floor(sc.now / 125);
+    const snow = kind === 'snow';
+    const n = Math.round((this.W * this.H) / (snow ? 9000 : 6000));
+    c.save();
+    c.strokeStyle = 'rgba(55, 138, 221, 0.7)'; // blue streaks show on sand, grass and roofs alike
+    c.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    c.lineWidth = 1.5;
+    c.beginPath();
+    for (let i = 0; i < n; i++) {
+      const fx = mix(i * 2), fy = mix(i * 2 + 1);
+      if (snow) {
+        const x = (fx * this.W + Math.sin(step / 4 + i) * 6 + this.W) % this.W;
+        const y = (fy * this.H + step * 6) % this.H;
+        c.moveTo(x + 2.5, y);
+        c.arc(x, y, 2.5, 0, Math.PI * 2);
+      } else {
+        const x = (fx * this.W - step * 6 + this.W * 4) % this.W;
+        const y = (fy * this.H + step * 24) % this.H;
+        c.moveTo(x, y);
+        c.lineTo(x - 4, y + 12);
+      }
+    }
+    if (snow) c.fill();
+    else c.stroke();
+    c.restore();
+  }
+
+  /** Two small lit windows on the visible sides of the block at height i. */
+  windows(c: CanvasRenderingContext2D, x: number, y: number, z: number) {
+    const lit = '#fac775';
+    const quad = (pts: [number, number, number][]) => {
+      c.beginPath();
+      pts.forEach(([px, py, pz], k) => {
+        const [sx, sy] = this.P(px, py, pz);
+        if (k) c.lineTo(sx, sy); else c.moveTo(sx, sy);
+      });
+      c.closePath();
+      c.fillStyle = lit;
+      c.fill();
+      c.strokeStyle = INK;
+      c.lineWidth = Math.max(1, this.lw * 0.7);
+      c.stroke();
+    };
+    quad([[x - 0.15, y + 0.5, z + 0.7], [x + 0.15, y + 0.5, z + 0.7], [x + 0.15, y + 0.5, z + 0.3], [x - 0.15, y + 0.5, z + 0.3]]);
+    quad([[x + 0.5, y + 0.15, z + 0.7], [x + 0.5, y - 0.15, z + 0.7], [x + 0.5, y - 0.15, z + 0.3], [x + 0.5, y + 0.15, z + 0.3]]);
+  }
+
   /** One tile: its stack of blocks, its top pattern and its item. */
   column(c: CanvasRenderingContext2D, sc: Scene, x: number, y: number, o: { lift?: number; skip?: Anim; alpha?: number } = {}) {
     const is = sc.island;
@@ -294,8 +404,8 @@ export class Renderer {
     const lift = o.lift ?? 0;
     if (o.alpha !== undefined) c.globalAlpha = o.alpha;
     if (isWater(t)) {
-      this.face(c, [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]], Z_WATER + lift, WATER, false);
-      if (this.tw >= 24) this.pattern(c, 'waves', x, y, Z_WATER + lift, sc);
+      this.face(c, [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]], Z_SURFACE + lift, this.night ? nightTint(WATER) : WATER, false);
+      if (this.tw >= 24) this.pattern(c, 'waves', x, y, Z_SURFACE + lift, sc);
     } else {
       const blocks = o.skip && !t.i ? t.b.slice(0, -1) : t.b;
       const inPlot = plotAt(is, x, y) >= 0;
@@ -304,7 +414,9 @@ export class Renderer {
         const topBlock = i === blocks.length - 1;
         const colour = topBlock && inPlot && blocks[i] === 'grass' ? PLOT_GROUND : def?.colour ?? '#ff00ff';
         const z0 = (i === 0 ? Z_WATER : i) + lift;
-        this.box(c, x, y, z0, 1, 1, i + 1 + lift - z0, colour, { outline: this.outlines, topColour: topBlock ? colour : undefined });
+        this.box(c, x, y, z0, 1, 1, i + 1 + lift - z0, colour, { outline: this.outlines, topColour: topBlock ? colour : undefined, night: this.night });
+        // a house's wooden walls show lit windows at night
+        if (this.night && blocks[i] === 'wood' && i >= 1 && hash(x, y + i) % 2 === 0) this.windows(c, x, y, i + lift);
         if (topBlock && def?.pattern && this.tw >= 24) this.pattern(c, def.pattern, x, y, i + 1 + lift, sc);
       }
       if (t.i && !(o.skip && o.skip.thing === t.i)) this.item(c, sc, t.i, x, y, blocks.length + lift);
@@ -331,8 +443,12 @@ export class Renderer {
 
   /** An upright box centred on (cx, cy): left side at 85%, right side at 72% of its colour. */
   box(c: CanvasRenderingContext2D, cx: number, cy: number, z0: number, w: number, d: number, h: number, colour: string,
-    o: { outline?: boolean; shades?: [number, number]; topColour?: string } = {}) {
-    const [l, r] = o.shades ?? [0.85, 0.72];
+    o: { outline?: boolean; shades?: [number, number]; topColour?: string; night?: boolean } = {}) {
+    const [l, r] = o.night ? NIGHT_SIDES : o.shades ?? [0.85, 0.72];
+    if (o.night) {
+      colour = nightTint(colour);
+      if (o.topColour) o = { ...o, topColour: nightTint(o.topColour) };
+    }
     const outline = o.outline ?? true;
     const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - d / 2, y1 = cy + d / 2, z1 = z0 + h;
     const quad = (pts: [number, number, number][], fill: string) => {
@@ -420,8 +536,9 @@ export class Renderer {
     const def = item(name);
     if (!def) return;
     const is = sc.island;
+    const tint = this.night && !DAY_SHAPES.has(def.shape) && !def.rare;
     const b = (dx: number, dy: number, dz: number, w: number, d: number, h: number, colour: string, outline = this.outlines) =>
-      this.box(c, x + dx * scale, y + dy * scale, z + dz * scale, w * scale, d * scale, h * scale, colour, { outline });
+      this.box(c, x + dx * scale, y + dy * scale, z + dz * scale, w * scale, d * scale, h * scale, colour, { outline, night: tint });
     const same = (dx: number, dy: number) => at(is, x + dx, y + dy)?.i === name;
     switch (def.shape) {
       case 'tree': {
@@ -468,6 +585,107 @@ export class Renderer {
         b(0.36, 0, 0, 0.1, 0.1, 0.75, def.colour);
         break;
       }
+      case 'door': {
+        // along the wall it stands in; a room's way out stands against the room's left wall
+        const knob = (dx: number, dy: number) => b(dx, dy, 0.75, 0.07, 0.07, 0.08, PANEL);
+        if (name === 'exit') {
+          b(-0.42, 0, 0, 0.12, 0.9, def.height!, def.colour);
+          knob(-0.34, -0.28);
+        } else if (wallLine(is, x, y) === 'x') {
+          b(0, 0, 0, 0.9, 0.14, def.height!, def.colour);
+          knob(0.28, 0.08);
+        } else {
+          b(0, 0, 0, 0.14, 0.9, def.height!, def.colour);
+          knob(0.08, 0.28);
+        }
+        break;
+      }
+      case 'lantern': {
+        b(0, 0, 0, 0.1, 0.1, 0.95, '#d49a5c');
+        if (this.night) {
+          // a soft pool of light around the lamp
+          const [gx, gy] = this.P(x, y, z + 1.1 * scale);
+          const g = c.createRadialGradient(gx, gy, 0, gx, gy, this.tw * 0.9 * scale);
+          g.addColorStop(0, 'rgba(250, 199, 117, 0.45)');
+          g.addColorStop(1, 'rgba(250, 199, 117, 0)');
+          c.fillStyle = g;
+          c.fillRect(gx - this.tw, gy - this.tw, this.tw * 2, this.tw * 2);
+        }
+        b(0, 0, 0.95, 0.3, 0.3, 0.3, this.night ? def.colour : PANEL);
+        b(0, 0, 1.25, 0.36, 0.36, 0.06, INK, false);
+        break;
+      }
+      case 'gate': {
+        // posts on both sides; closed, the bars between them carry two cream stripes; open, they swing back
+        const gateish = (dx: number, dy: number) => ['gate', 'gate-open', 'fence'].includes(at(is, x + dx, y + dy)?.i ?? '');
+        const alongY = wallLine(is, x, y) === 'y' || gateish(0, 1) || gateish(0, -1);
+        const g = (dx: number, dy: number, dz: number, w: number, d: number, h: number, colour: string) =>
+          alongY ? b(dy, dx, dz, d, w, h, colour) : b(dx, dy, dz, w, d, h, colour);
+        g(-0.4, 0, 0, 0.12, 0.12, 0.9, def.colour);
+        if (name === 'gate') {
+          g(0, 0, 0.12, 0.68, 0.1, 0.62, def.colour);
+          g(-0.14, 0.07, 0.22, 0.07, 0.02, 0.42, PANEL);
+          g(0.14, 0.07, 0.22, 0.07, 0.02, 0.42, PANEL);
+        } else {
+          g(-0.33, -0.28, 0.12, 0.08, 0.5, 0.62, def.colour);
+          g(0.33, -0.28, 0.12, 0.08, 0.5, 0.62, def.colour);
+        }
+        g(0.4, 0, 0, 0.12, 0.12, 0.9, def.colour);
+        break;
+      }
+      case 'switch': {
+        // the lever leans left when off and right when on
+        b(0, 0, 0, 0.44, 0.44, 0.16, def.colour);
+        const lean = name === 'switch-on' ? 1 : -1;
+        const [ax, ay] = this.P(x, y, z + 0.16 * scale);
+        const [kx, ky] = this.P(x + lean * 0.2 * scale, y - lean * 0.2 * scale, z + 0.55 * scale);
+        c.strokeStyle = INK;
+        c.lineWidth = Math.max(2, this.tw * 0.06 * scale);
+        c.beginPath();
+        c.moveTo(ax, ay);
+        c.lineTo(kx, ky);
+        c.stroke();
+        c.beginPath();
+        c.arc(kx, ky, Math.max(2.5, this.tw * 0.08 * scale), 0, Math.PI * 2);
+        c.fillStyle = PANEL;
+        c.fill();
+        c.lineWidth = Math.max(1, this.lw);
+        c.stroke();
+        break;
+      }
+      case 'pad': {
+        // a teleporter: a flat pad with a cream ring
+        b(0, 0, 0, 0.8, 0.8, 0.08, def.colour);
+        const [px, py] = this.P(x, y, z + 0.08 * scale);
+        const ring = (r: number) => {
+          c.beginPath();
+          c.ellipse(px, py, r * this.tw * 0.707 * scale, r * this.tw * 0.354 * scale, 0, 0, Math.PI * 2);
+          c.stroke();
+        };
+        c.strokeStyle = PANEL;
+        c.lineWidth = Math.max(1.5, this.tw * 0.05 * scale);
+        ring(0.28);
+        ring(0.13);
+        break;
+      }
+      case 'arrow': {
+        // a one-way tile: a flat plate with a cream arrow pointing the way
+        b(0, 0, 0, 0.84, 0.84, 0.06, def.colour);
+        let [dx, dy] = def.dir!;
+        for (let i = 0; i < (sc.rot ?? 0); i++) [dx, dy] = [-dy, dx];
+        const zt = z + 0.06 * scale;
+        const pt = (along: number, across: number) => this.P(x + (dx * along - dy * across) * scale, y + (dy * along + dx * across) * scale, zt);
+        const pts = [pt(0.32, 0), pt(0.02, 0.24), pt(0.02, 0.09), pt(-0.3, 0.09), pt(-0.3, -0.09), pt(0.02, -0.09), pt(0.02, -0.24)];
+        c.beginPath();
+        pts.forEach(([px, py], i) => (i ? c.lineTo(px, py) : c.moveTo(px, py)));
+        c.closePath();
+        c.fillStyle = PANEL;
+        c.fill();
+        c.strokeStyle = INK;
+        c.lineWidth = Math.max(1, this.lw * 0.8);
+        c.stroke();
+        break;
+      }
       case 'board':
         b(-0.32, 0, 0, 0.1, 0.1, 1.3, def.colour);
         b(0.32, 0, 0, 0.1, 0.1, 1.3, def.colour);
@@ -477,6 +695,11 @@ export class Renderer {
         break;
       default:
         b(0, 0, 0, 0.6, 0.6, def.height ?? 0.6, def.colour);
+    }
+    if (def.rare) {
+      // the white sparkle that marks a rare item
+      const [sx, sy] = this.P(x + 0.15 * scale, y - 0.15 * scale, z + (def.height ?? 0.6) * scale + 0.1);
+      sparkle(c, sx, sy, Math.max(4, this.tw * 0.14 * scale));
     }
   }
 
@@ -525,7 +748,7 @@ export class Renderer {
 
     if (sc.ring) this.ringAt(c, is, sc.ring.x, sc.ring.y, sc.ring.bad);
     if (sc.crossed && sc.crossed.until > now) this.ringAt(c, is, sc.crossed.x, sc.crossed.y, true);
-    if (sc.claim && now - sc.claim.t0 < 600) {
+    if (sc.claim && now - sc.claim.t0 < 600 && is.plots[sc.claim.plot]) {
       this.plotEdge(c, is.plots[sc.claim.plot], sc.reduced ? 1 : clamp01((now - sc.claim.t0) / 600));
     }
 
@@ -535,15 +758,16 @@ export class Renderer {
     const present = new Set(sc.players.map((p) => p.v.fp));
     for (const p of sc.players) {
       things.push({ d: p.fx + p.fy + 0.01, draw: () => this.character(c, p, now, sc.reduced) });
-      if (p.pet && sc.pets.has(p.v.fp)) {
+      const kind = sc.pets.get(p.v.fp);
+      if (p.pet && kind) {
         const pet = p.pet;
-        things.push({ d: pet.x + pet.y, draw: () => this.pet(c, is, pet.x, pet.y, now, false, pet.hopT0, sc.reduced) });
+        things.push({ d: pet.x + pet.y, draw: () => this.pet(c, is, pet.x, pet.y, now, false, pet.hopT0, sc.reduced, kind) });
       }
     }
     for (const plot of is.plots) {
       if (!plot.pet || !plot.owner || present.has(plot.owner.fp)) continue;
       const x = plot.x + 2, y = plot.y + 2;
-      things.push({ d: x + y, draw: () => this.pet(c, is, x, y, now, true, -1e9, sc.reduced) });
+      things.push({ d: x + y, draw: () => this.pet(c, is, x, y, now, true, -1e9, sc.reduced, plot.pet!) });
     }
     for (const a of sc.anims) {
       const k = (now - a.t0) / (a.kind === 'place' ? 120 : 100);
@@ -615,6 +839,7 @@ export class Renderer {
     things.sort((a, b) => a.d - b.d);
     for (const t of things) t.draw();
 
+    this.fall(c, sc);
     this.effects(c, sc);
     this.labels(c, sc);
   }
@@ -622,7 +847,7 @@ export class Renderer {
   ringAt(c: CanvasRenderingContext2D, is: Island, x: number, y: number, bad: boolean) {
     const t = at(is, x, y);
     if (!t) return;
-    const z = isWater(t) ? Z_WATER : height(t);
+    const z = isWater(t) ? Z_SURFACE : height(t);
     const pts = ([[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]] as XY[]).map(([a, b]) => this.P(a, b, z));
     const path = () => {
       c.beginPath();
@@ -675,11 +900,12 @@ export class Renderer {
     }
     c.translate(0, -lift - hop);
     const x = p.fx + dx, y = p.fy - dx, z = p.fz;
-    const colour = COLOURS.find((k) => k.name === v.colour)?.hex ?? '#8f88e6';
+    const colour = v.colour === 'white' ? '#ffffff' : COLOURS.find((k) => k.name === v.colour)?.hex ?? '#8f88e6'; // white: a villager
     const skin = SKIN_TONES[v.skin] ?? SKIN_TONES[0];
     const ol = this.tw >= 12;
     const body = v.sit ? 0.55 : 0.95; // sitting: a shorter body, so the head sits low on the seat
     this.box(c, x, y, z, 0.32, 0.32, body, colour, { outline: ol });
+    if (v.hat === 'scarf') this.box(c, x, y, z + body - 0.16, 0.48, 0.48, 0.16, '#ee7b6a', { outline: ol }); // a villager's scarf, wider than the head
     if (p.act?.kind === 'wave' && now - p.act.t0 < 600) {
       const up = Math.floor((now - p.act.t0) / 150) % 2;
       this.box(c, x + 0.24, y, z + body - 0.4 + (up ? 0.35 : 0.15), 0.1, 0.1, 0.4, skin, { outline: ol });
@@ -710,16 +936,56 @@ export class Renderer {
     c.restore();
   }
 
-  pet(c: CanvasRenderingContext2D, is: Island, x: number, y: number, now: number, asleep: boolean, hopT0: number, reduced: boolean) {
+  pet(c: CanvasRenderingContext2D, is: Island, x: number, y: number, now: number, asleep: boolean, hopT0: number, reduced: boolean, pet: Pet) {
     const z = zAt(is, Math.round(x), Math.round(y));
-    const colour = '#f2ae45';
+    const colour = PET_COLOURS.find((k) => k.name === pet.colour)?.hex ?? '#f2ae45';
+    const b = (dx: number, dy: number, dz: number, w: number, d: number, h: number, col = colour) => this.box(c, x + dx, y + dy, z + dz, w, d, h, col);
     c.save();
     const hk = (now - hopT0) / 400;
     if (hk < 1 && !reduced) c.translate(0, -6 * Math.sin(Math.PI * hk));
-    this.box(c, x, y, z, 0.3, 0.2, 0.22, colour);
-    this.box(c, x + 0.16, y, z + 0.15, 0.2, 0.2, 0.18, colour);
     const wag = !asleep && !reduced && Math.floor(now / 250) % 2 ? 0.05 : -0.05;
-    this.box(c, x - 0.19, y + wag, z + 0.18, 0.08, 0.05, 0.12, colour);
+    if (pet.kind === 'cat') {
+      b(-0.2, wag, 0.12, 0.05, 0.05, 0.26); // tail up
+      b(0, 0, 0, 0.3, 0.18, 0.2);
+      b(0.16, 0, 0.14, 0.18, 0.18, 0.16);
+      b(0.18, -0.05, 0.3, 0.05, 0.05, 0.07);
+      b(0.18, 0.05, 0.3, 0.05, 0.05, 0.07);
+    } else if (pet.kind === 'bunny') {
+      b(-0.16, 0, 0.08, 0.09, 0.09, 0.09, pet.colour === 'white' ? PANEL : '#ffffff'); // round tail
+      b(0, 0, 0, 0.26, 0.22, 0.22);
+      b(0.14, 0, 0.16, 0.17, 0.17, 0.17);
+      b(0.12, -0.04, 0.33, 0.04, 0.05, 0.2);
+      b(0.12, 0.04, 0.33, 0.04, 0.05, 0.2);
+    } else {
+      b(0, 0, 0, 0.3, 0.2, 0.22);
+      b(0.16, 0, 0.15, 0.2, 0.2, 0.18);
+      b(-0.19, wag, 0.18, 0.08, 0.05, 0.12);
+    }
+    if (pet.wish && !asleep) {
+      // a thought bubble with the wish in a word
+      const word = WISHES.find((w) => w.id === pet.wish)?.short ?? '';
+      const [sx, sy] = this.P(x, y, z + 0.7);
+      c.font = `600 12px ${FONT}`;
+      const w = c.measureText(word).width + 14;
+      const top = sy - 34 - (reduced ? 0 : Math.sin(now / 600) * 2);
+      c.fillStyle = PANEL;
+      c.strokeStyle = INK;
+      c.lineWidth = 1.5;
+      for (const [r, dy] of [[2.5, -6], [3.5, -13]] as const) {
+        c.beginPath();
+        c.arc(sx + 4, sy + dy, r, 0, Math.PI * 2);
+        c.fill();
+        c.stroke();
+      }
+      c.beginPath();
+      c.roundRect(sx - w / 2, top, w, 20, 10);
+      c.fill();
+      c.stroke();
+      c.fillStyle = INK;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(word, sx, top + 10.5);
+    }
     if (asleep) {
       const [sx, sy] = this.P(x, y, z + 0.6);
       const f = reduced ? 0 : (now % 2000) / 2000;
@@ -733,11 +999,9 @@ export class Renderer {
 
   effects(c: CanvasRenderingContext2D, sc: Scene) {
     const now = sc.now;
-    const [bx, by] = (() => {
-      const i = sc.island.tiles.findIndex((t) => t.i === 'board');
-      return [i % sc.island.w, (i / sc.island.w) | 0];
-    })();
-    if (sc.burst) {
+    const board = sc.island.tiles.findIndex((t) => t.i === 'board');
+    const [bx, by] = [board % sc.island.w, (board / sc.island.w) | 0];
+    if (sc.burst && board >= 0) {
       const k = (now - sc.burst.t0) / (sc.reduced ? 1500 : 900);
       if (k < 1) {
         const [sx, sy] = this.P(bx, by, height(at(sc.island, bx, by)!) + 2);
@@ -959,6 +1223,22 @@ function star(c: CanvasRenderingContext2D, x: number, y: number, r: number) {
   c.stroke();
 }
 
+/** A four-pointed white sparkle with an ink edge. */
+function sparkle(c: CanvasRenderingContext2D, x: number, y: number, r: number) {
+  c.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4 - Math.PI / 2;
+    const d = i % 2 ? r * 0.3 : r;
+    c.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
+  }
+  c.closePath();
+  c.fillStyle = '#ffffff';
+  c.fill();
+  c.strokeStyle = INK;
+  c.lineWidth = 1.2;
+  c.stroke();
+}
+
 function heart(c: CanvasRenderingContext2D, x: number, y: number, r: number) {
   c.beginPath();
   c.moveTo(x, y + r);
@@ -982,13 +1262,14 @@ export function drawIcon(canvas: HTMLCanvasElement, thing: string | { char: Play
   const c = r.ctx;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.clearRect(0, 0, w, h);
-  const is: Island = { id: '', name: '', size: 'small', w: 1, tiles: [{ b: [] }], plots: [], progress: {}, unlocked: [] };
+  const is: Island = { id: '', name: '', size: 'small', w: 1, tiles: [{ b: [] }], plots: [], progress: {}, unlocked: [], bags: {} };
   const sc = { island: is, now: 0, reduced: true } as Scene;
   if (typeof thing === 'string') {
     r.tw = Math.min(w, h) * 0.62;
     r.ox = w / 2;
     r.oy = h * 0.62;
-    if (block(thing)) r.box(c, 0, 0, 0, 1, 1, 1, block(thing)!.colour);
+    if (thing === WATER_THING) r.box(c, 0, 0, 0, 1, 1, 0.35, WATER);
+    else if (block(thing)) r.box(c, 0, 0, 0, 1, 1, 1, block(thing)!.colour);
     else {
       const shape = item(thing)?.shape;
       r.tw = Math.min(w, h) * (shape === 'tree' ? 0.5 : shape === 'flower' ? 1.9 : 0.9);

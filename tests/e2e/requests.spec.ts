@@ -42,9 +42,11 @@ test.describe('step 5: requests, the pet and welcome hints', () => {
     await page.locator('#game').focus();
     await page.keyboard.press('f');
     await expect(dialog).toBeVisible();
+    await dialog.getByRole('radio', { name: 'Bunny' }).check({ force: true });
+    await dialog.getByRole('radio', { name: 'Pink' }).check({ force: true });
     await dialog.getByRole('button', { name: 'Adopt the pet' }).click();
-    await expect(dialog).toContainText('Your pet lives on your plot and follows you around.');
-    await expect.poll(async () => (await island(page)).plots[4].pet).toBe(true);
+    await expect(dialog).toContainText('Your pink bunny lives on your plot and follows you around.');
+    await expect.poll(async () => (await island(page)).plots[4].pet).toEqual({ kind: 'bunny', colour: 'pink' });
     await expect.poll(() => page.evaluate(() => !!(window as any).__sofa.S.players.get((window as any).__sofa.S.me).pet)).toBe(true);
     expect(await page.evaluate(() => (window as any).__sofa.R.motions)).toContain('hearts-rise');
     expect(p.errors).toEqual([]);

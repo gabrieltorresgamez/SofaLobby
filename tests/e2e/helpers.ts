@@ -4,7 +4,7 @@ export const BASE = 'http://localhost:8790';
 export const SMALL = 'http://localhost:8791';
 
 type Tile = { b: string[]; i?: string };
-type IslandLite = { w: number; tiles: Tile[]; plots: { x: number; y: number; owner?: { fp: string; name: string }; friends: string[]; pet: boolean }[]; unlocked: string[]; progress: Record<string, number> };
+type IslandLite = { w: number; tiles: Tile[]; plots: { x: number; y: number; owner?: { fp: string; name: string }; friends: string[]; pet: { kind: string; colour: string; wish?: string } | null; room: { door: string; tiles: Tile[] } }[]; unlocked: string[]; progress: Record<string, number> };
 
 export interface Player {
   page: Page;

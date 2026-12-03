@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { generate } from '../../shared/island.ts';
+import { generate, type Island } from '../../shared/island.ts';
 import { fromSave, SAVE_VERSION, toSave } from '../../shared/save.ts';
 
 const is = () => {
   const i = generate(11, 'small', 'Saved Isle', 'ab'.repeat(16));
   i.plots[0].owner = { fp: 'f'.repeat(64), name: 'Mika', motto: 'hello' };
-  i.plots[0].pet = true;
+  i.plots[0].pet = { kind: 'cat', colour: 'white', wish: 'wave' };
   i.plots[0].friends = ['e'.repeat(64)];
   i.progress = { flowers: 2, paths: 10 };
   i.unlocked = ['fence'];
+  i.plots[0].room.door = 'locked';
+  i.plots[0].room.tiles[10] = { b: ['floor', 'wall'] };
+  i.plots[0].room.tiles[20].i = 'sofa';
   return i;
 };
 
@@ -16,6 +19,7 @@ describe('save file', () => {
   it('loads back into the identical island', () => {
     const a = is();
     const back = fromSave(JSON.parse(JSON.stringify(toSave(a))));
+    delete a.plots[0].pet!.wish; // a pet's wish is of the moment: not saved
     expect(back).toEqual(a);
   });
 
@@ -54,5 +58,54 @@ describe('save file', () => {
     expect(bad((c) => { c.island.progress = { flowers: -1 }; })).toMatch(/progress/);
     expect(bad((c) => { c.island.id = '../etc'; })).toMatch(/id/);
     expect(bad((c) => { c.island.tiles = c.island.tiles.map((t) => t.replace('|board', '')); })).toMatch(/notice board/);
+  });
+
+  it('loads version 2 files, whose pets were a yes or no, as orange dogs', () => {
+    const v2 = structuredClone(toSave(is())) as unknown as { version: number; island: { plots: { pet: unknown }[] } };
+    v2.version = 2;
+    v2.island.plots[0].pet = true;
+    v2.island.plots[1].pet = false;
+    const back = fromSave(v2) as Island;
+    expect(back.plots[0].pet).toEqual({ kind: 'dog', colour: 'orange' });
+    expect(back.plots[1].pet).toBeNull();
+    const bad = structuredClone(toSave(is())) as unknown as { island: { plots: { pet: unknown }[] } };
+    bad.island.plots[0].pet = { kind: 'dragon', colour: 'orange' };
+    expect(fromSave(bad)).toMatch(/plot pet/);
+    bad.island.plots[0].pet = true; // a yes-or-no pet in a version 3 file
+    expect(fromSave(bad)).toMatch(/plot pet/);
+  });
+
+  it('keeps each plot\'s room, and still loads version 1 files with empty rooms', () => {
+    const s = toSave(is());
+    expect(s.island.plots[0].room).toMatchObject({ door: 'locked' });
+    expect(s.island.plots[0].room!.tiles[20]).toBe('floor|sofa');
+    const v1 = structuredClone(s) as { version: number; island: { plots: { room?: unknown }[] } };
+    v1.version = 1;
+    for (const p of v1.island.plots) delete p.room;
+    const back = fromSave(v1) as Island;
+    expect(v1.island.plots[0].room).toBeUndefined(); // the upgrade works on a copy
+    expect(back.plots[0].room.door).toBe('bell');
+    expect(fromSave({ ...v1, version: 1.5 })).toMatch(/does not know/);
+    expect(fromSave({ ...v1, version: 0 })).toMatch(/does not know/);
+    expect(fromSave({ ...v1, island: 'x' })).toMatch(/no island/);
+    expect(back.plots[0].room.tiles.every((t, i) => t.b.join() === 'floor' && (t.i === 'exit') === (i === 24))).toBe(true);
+  });
+
+  it('refuses a damaged room', () => {
+    const s = toSave(is());
+    const bad = (f: (x: typeof s) => void) => {
+      const c = structuredClone(s);
+      f(c);
+      return fromSave(c);
+    };
+    expect(bad((c) => { c.island.plots[0].room!.door = 'ajar' as 'open'; })).toMatch(/room door/);
+    expect(bad((c) => { c.island.plots[0].room!.tiles.pop(); })).toMatch(/room tile count/);
+    expect(bad((c) => { c.island.plots[0].room!.tiles[5] = ''; })).toMatch(/room tile/); // no water in rooms
+    expect(bad((c) => { c.island.plots[0].room!.tiles[5] = 'floor|board'; })).toMatch(/room tile/);
+    expect(bad((c) => { c.island.plots[0].room!.tiles[5] = 'floor|exit'; })).toMatch(/way out/);
+    expect(bad((c) => { c.island.plots[0].room!.tiles[24] = 'floor'; })).toMatch(/way out/);
+    expect(bad((c) => { c.island.plots[0].room!.tiles[5] = 'lava'; })).toMatch(/room unknown block/);
+    expect(bad((c) => { delete c.island.plots[0].room; })).toMatch(/room door/);
+    expect(bad((c) => { c.island.tiles[c.island.tiles.indexOf('grass')] = 'grass|exit'; })).toMatch(/way out on the island/);
   });
 });

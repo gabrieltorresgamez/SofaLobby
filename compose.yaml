@@ -13,6 +13,7 @@ services:
       IDLE_SECONDS: 120
       RATE_PER_SECOND: 15
       RATE_BURST: 40
+      PUBLIC_URL: https://sofa.fuet.ch # the address friends open; link previews need it
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
