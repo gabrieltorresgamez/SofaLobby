@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import { MAX_SMALL, parse } from '../../shared/protocol.ts';
+
+const char = { name: 'Mika', skin: 0, colour: 'aqua', hat: 'cap', motto: 'hi' };
+const key = 'a'.repeat(64);
+
+describe('message checks', () => {
+  it('accepts known messages with the right fields', () => {
+    expect(parse(JSON.stringify({ type: 'walk', x: 3, y: 4 }))).toEqual({ type: 'walk', x: 3, y: 4 });
+    expect(parse(JSON.stringify({ type: 'create', key, char, name: 'Isle', size: 'small' }))?.type).toBe('create');
+    expect(parse(JSON.stringify({ type: 'chat', text: 'hey', mode: 'whisper', to: '0a1b2c3d' }))).toMatchObject({ to: '0a1b2c3d' });
+  });
+
+  it('drops junk, unknown types and wrong fields', () => {
+    for (const raw of [
+      'not json', '[]', 'null', '{}', '{"type":"fly"}', '{"type":"__proto__"}', '{"type":"walk","x":"1","y":2}',
+      '{"type":"walk","x":1.5,"y":2}', '{"type":"walk","x":-1,"y":2}', '{"type":"chat","text":"","mode":"say"}',
+      '{"type":"chat","text":"hi","mode":"yell"}', '{"type":"chat","text":"hi","mode":"whisper"}',
+      JSON.stringify({ type: 'join', key: 'short', char, code: 'x'.repeat(22) }),
+      JSON.stringify({ type: 'join', key, char: { ...char, colour: 'red' }, code: 'x'.repeat(22) }),
+      JSON.stringify({ type: 'join', key, char: { ...char, skin: 9 }, code: 'x'.repeat(22) }),
+    ]) expect(parse(raw), raw).toBeNull();
+  });
+
+  it('enforces length limits on names, mottos and chat lines', () => {
+    const j = (c: object) => parse(JSON.stringify({ type: 'join', key, char: { ...char, ...c }, code: 'x'.repeat(22) }));
+    expect(j({ name: 'x'.repeat(16) })).not.toBeNull();
+    expect(j({ name: 'x'.repeat(17) })).toBeNull();
+    expect(j({ name: '   ' })).toBeNull();
+    expect(j({ motto: 'x'.repeat(40) })).not.toBeNull();
+    expect(j({ motto: 'x'.repeat(41) })).toBeNull();
+    expect(parse(JSON.stringify({ type: 'chat', text: 'x'.repeat(120), mode: 'say' }))).not.toBeNull();
+    expect(parse(JSON.stringify({ type: 'chat', text: 'x'.repeat(121), mode: 'say' }))).toBeNull();
+  });
+
+  it('drops oversized messages', () => {
+    const big = JSON.stringify({ type: 'walk', x: 1, y: 1, pad: 'x'.repeat(MAX_SMALL) });
+    expect(parse(big)).toBeNull();
+  });
+
+  it('drops extra fields, so nobody can pose as another sender', () => {
+    const m = parse(JSON.stringify({ type: 'chat', text: 'hi', mode: 'say', from: 'deadbeef', name: 'Host' }));
+    expect(m).toEqual({ type: 'chat', text: 'hi', mode: 'say' });
+  });
+
+  it('strips control characters and line breaks', () => {
+    expect(parse(JSON.stringify({ type: 'chat', text: 'a\nb\u0007c ', mode: 'say' }))).toMatchObject({ text: 'abc' });
+  });
+});

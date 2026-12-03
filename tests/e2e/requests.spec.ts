@@ -1,0 +1,107 @@
+import { expect, test } from '@playwright/test';
+import { createIsland, island, nearTile, pickThing, player, say, settle, tapTile, tileAt, walkNear, walkTo } from './helpers.ts';
+
+test.describe('step 5: requests, the pet and welcome hints', () => {
+  test('a scripted session finishes a request, gets its reward and adopts the pet', async ({ browser }) => {
+    const p = await player(browser, { name: 'Rosa' });
+    const { page } = p;
+    await createIsland(page, 'Pet Isle', 'medium');
+    // read the notice board by tapping it
+    const board = await page.evaluate(() => {
+      const is = (window as any).__sofa.S.island;
+      const i = is.tiles.findIndex((t: { i?: string }) => t.i === 'board');
+      return [i % is.w, Math.floor(i / is.w)];
+    });
+    await tapTile(page, board[0], board[1]);
+    const dialog = page.getByRole('dialog', { name: 'Notice board' });
+    await expect(dialog).toContainText('Plant 3 trees on shared land');
+    await expect(dialog).toContainText('Reward: The pet can be adopted');
+    await expect(dialog).not.toContainText('Two players sit on a sofa together'); // only with two players
+    await expect(dialog.locator('li')).toHaveCount(4);
+    await page.keyboard.press('Escape');
+
+    await pickThing(page, 'Tree');
+    const used: [number, number][] = [];
+    for (let i = 0; i < 3; i++) {
+      const [x, y] = await nearTile(page, { avoid: used });
+      used.push([x, y]);
+      await tapTile(page, x, y);
+      await expect.poll(() => tileAt(page, x, y)).toEqual({ b: ['grass'], i: 'tree' });
+      await settle(page);
+    }
+    await expect(page.locator('#toast')).toContainText('Request done: Plant 3 trees on shared land');
+    expect(await page.evaluate(() => (window as any).__sofa.R.motions)).toContain('request-burst');
+    await page.getByRole('button', { name: 'Walk', exact: true }).click();
+
+    // claim a home, then adopt at the board
+    const plot = (await island(page)).plots[4];
+    await walkNear(page, plot.x + 2, plot.y + 2);
+    await page.getByRole('button', { name: 'Claim this plot as your home' }).click();
+    await expect.poll(async () => (await island(page)).plots[4].owner?.name).toBe('Rosa');
+    await walkNear(page, board[0], board[1] + 1);
+    await page.locator('#game').focus();
+    await page.keyboard.press('f');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Adopt the pet' }).click();
+    await expect(dialog).toContainText('Your pet lives on your plot and follows you around.');
+    await expect.poll(async () => (await island(page)).plots[4].pet).toBe(true);
+    await expect.poll(() => page.evaluate(() => !!(window as any).__sofa.S.players.get((window as any).__sofa.S.me).pet)).toBe(true);
+    expect(await page.evaluate(() => (window as any).__sofa.R.motions)).toContain('hearts-rise');
+    expect(p.errors).toEqual([]);
+    await p.close();
+  });
+
+  test('five flowers unlock the pink and yellow flowers', async ({ browser }) => {
+    const p = await player(browser);
+    const { page } = p;
+    await createIsland(page);
+    await pickThing(page, 'White flower');
+    await page.getByRole('button', { name: 'More' }).click();
+    await expect(page.locator('#drawer-grid').getByRole('button', { name: 'Pink flower' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'More' }).click();
+    const used: [number, number][] = [];
+    for (let i = 0; i < 5; i++) {
+      const [x, y] = await nearTile(page, { avoid: used, maxDist: 7 });
+      used.push([x, y]);
+      await tapTile(page, x, y);
+      await expect.poll(() => tileAt(page, x, y)).toMatchObject({ i: 'flower' });
+      await settle(page);
+    }
+    await expect.poll(async () => (await island(page)).unlocked).toEqual(expect.arrayContaining(['flower-pink', 'flower-yellow']));
+    await page.getByRole('button', { name: 'More' }).click();
+    await expect(page.locator('#drawer-grid').getByRole('button', { name: 'Pink flower' })).toBeVisible();
+    await p.close();
+  });
+
+  test('shows three welcome hints once, each passing when done', async ({ browser }) => {
+    const p = await player(browser, { hints: true });
+    const { page } = p;
+    await createIsland(page);
+    const hint = page.locator('#hint');
+    await expect(hint).toContainText('walk there');
+    const [x, y] = await nearTile(page);
+    await walkTo(page, x, y);
+    await expect(hint).toContainText('say hello');
+    await say(page, 'hello');
+    await expect(hint).toContainText('place a block');
+    await page.getByRole('button', { name: 'Close' }).click();
+    await pickThing(page, 'Grass');
+    const [bx, by] = await nearTile(page);
+    await tapTile(page, bx, by);
+    await expect(hint).toBeHidden();
+    await page.reload();
+    await expect(page.locator('#hud')).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(hint).toBeHidden();
+    await p.close();
+  });
+
+  test('welcome hints can be skipped', async ({ browser }) => {
+    const p = await player(browser, { hints: true });
+    await createIsland(p.page);
+    await p.page.getByRole('button', { name: 'Skip' }).click();
+    await expect(p.page.locator('#hint')).toBeHidden();
+    expect(await p.page.evaluate(() => localStorage.getItem('sofa.hints'))).toBe('"done"');
+    await p.close();
+  });
+});

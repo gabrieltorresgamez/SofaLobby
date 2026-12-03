@@ -1,0 +1,19 @@
+services:
+  sofa-lobby:
+    build: .
+    image: sofa-lobby
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: 8080
+      MAX_PLAYERS: 6
+      MAX_ISLANDS: 20
+      ISLAND_EXPIRY_SECONDS: 600
+      AUTOSAVE_SECONDS: 60
+      IDLE_SECONDS: 120
+      RATE_PER_SECOND: 15
+      RATE_BURST: 40
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

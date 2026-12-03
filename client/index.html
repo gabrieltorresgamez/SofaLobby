@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#8fcf5a">
+  <meta name="referrer" content="no-referrer">
+  <title>Sofa Lobby</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./main.ts"></script>
+</head>
+<body>
+  <canvas id="game" tabindex="0" aria-label="The island. W A S D or arrow keys walk, B switches to building, Enter opens chat."></canvas>
+
+  <section id="character" class="screen" hidden aria-labelledby="char-title">
+    <form class="panel" id="char-form" novalidate>
+      <h1 id="char-title">Your character</h1>
+      <canvas id="char-preview" width="96" height="112" aria-hidden="true"></canvas>
+      <label class="field">Name <input id="char-name" maxlength="16" required autocomplete="nickname" spellcheck="false"></label>
+      <p class="error" id="char-error" hidden>Pick a name.</p>
+      <fieldset><legend>Skin tone</legend><div class="swatches" id="skins"></div></fieldset>
+      <fieldset><legend>Colour</legend><div class="swatches" id="colours"></div></fieldset>
+      <fieldset><legend>Hat</legend><div class="choices" id="hats"></div></fieldset>
+      <label class="field">Motto <span class="hint">Shown when someone taps you</span><input id="char-motto" maxlength="40" autocomplete="off"></label>
+      <button class="main" type="submit">Done</button>
+    </form>
+  </section>
+
+  <section id="start" class="screen" hidden aria-labelledby="logo">
+    <div class="panel">
+      <h1 class="logo" id="logo">Sofa Lobby</h1>
+      <div class="me-row">
+        <canvas id="start-me" width="44" height="52" aria-hidden="true"></canvas>
+        <span id="start-name"></span>
+        <button type="button" id="edit-char">Edit character</button>
+      </div>
+      <form id="create-form" novalidate>
+        <h2>Create an island</h2>
+        <label class="field">Island name <input id="island-name" maxlength="24" required autocomplete="off"></label>
+        <p class="error" id="island-error" hidden>Give the island a name.</p>
+        <fieldset>
+          <legend>Size</legend>
+          <div class="choices sizes" id="sizes"></div>
+        </fieldset>
+        <button class="main" type="submit">Create island</button>
+      </form>
+      <div class="stack">
+        <button type="button" id="load-btn">Load a save file</button>
+        <input type="file" id="load-file" accept=".json,application/json" hidden>
+        <button type="button" id="continue" hidden>Continue from the autosave</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="hud" hidden>
+    <header class="top">
+      <h1 id="island-title"><span id="island-name-label"></span><span id="star" hidden aria-label="Star: every request done">★</span></h1>
+      <button id="menu-btn" aria-haspopup="dialog">Menu</button>
+    </header>
+    <nav class="side left" aria-label="Tools">
+      <button data-tool="walk" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a2 2 0 1 0 4 0 2 2 0 0 0-4 0M9 21l2-7-2-2 1-4 4 1 2 4h3M11 14l3 2 1 5" /></svg>Walk</button>
+      <button data-tool="build" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5" /></svg>Build</button>
+      <button data-tool="remove" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM8 10l8 6M16 10l-8 6" /></svg>Remove</button>
+    </nav>
+    <div class="side right">
+      <button id="zoom-in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg></button>
+      <button id="zoom-out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></button>
+      <button id="undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3" /></svg>Undo</button>
+    </div>
+    <div id="prompt" hidden><button class="main" id="prompt-btn" type="button"></button></div>
+    <div id="hint" hidden role="status"><p id="hint-text"></p><button id="hint-skip" type="button">Skip</button></div>
+    <section id="chat" hidden aria-label="Chat">
+      <ol id="log" aria-live="polite" aria-label="Chat log"></ol>
+      <form id="chat-form">
+        <div id="whisper-chip" hidden><span id="whisper-name"></span><button type="button" id="whisper-off" aria-label="Stop whispering">×</button></div>
+        <select id="chat-mode" aria-label="Who hears it">
+          <option value="say">Say</option>
+          <option value="shout">Shout</option>
+        </select>
+        <input id="chat-input" maxlength="120" autocomplete="off" enterkeyhint="send" aria-label="Chat message" placeholder="Say something">
+        <button type="submit">Send</button>
+      </form>
+      <div class="row">
+        <button type="button" id="wave">Wave</button>
+        <button type="button" id="dance">Dance</button>
+        <button type="button" id="chat-close">Close</button>
+      </div>
+    </section>
+    <section id="drawer" aria-label="All blocks and items" hidden><div id="drawer-grid"></div></section>
+    <div class="bottom">
+      <button id="chat-btn" aria-expanded="false" aria-controls="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg>Chat</button>
+      <div id="slots" role="group" aria-label="Blocks and items"></div>
+      <button id="more-btn" aria-expanded="false" aria-controls="drawer" hidden>More</button>
+    </div>
+  </div>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <div class="dialog-head"><h2 id="menu-title">Menu</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
+    <h3>Players</h3>
+    <ul id="player-list" class="rows"></ul>
+    <div id="host-plots"><h3>Plots</h3><ul id="plot-list" class="rows"></ul></div>
+    <div class="stack">
+      <button type="button" id="copy-link">Copy the island link</button>
+      <button type="button" id="relink" class="host-only">Replace the island link</button>
+      <button type="button" id="save" class="main host-only">Save the island</button>
+      <button type="button" id="delete-autosave" class="ink host-only">Delete the autosave</button>
+      <button type="button" id="menu-char">Edit character</button>
+      <button type="button" id="leave" class="ink">Leave the island</button>
+    </div>
+  </dialog>
+
+  <dialog id="board" aria-labelledby="board-title">
+    <div class="dialog-head"><h2 id="board-title">Notice board</h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
+    <ul id="requests" class="rows"></ul>
+    <p id="requests-done" hidden>All requests are done.</p>
+    <div id="adopt"></div>
+  </dialog>
+
+  <dialog id="card" aria-labelledby="card-name">
+    <div class="dialog-head"><h2 id="card-name"></h2><button type="button" class="close" data-close aria-label="Close">×</button></div>
+    <p id="card-motto"></p>
+    <div class="stack" id="card-actions"></div>
+  </dialog>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div id="state" hidden role="alert"><div class="panel"><p id="state-text"></p><button id="state-btn" class="main" type="button" hidden></button></div></div>
+</body>
+</html>
