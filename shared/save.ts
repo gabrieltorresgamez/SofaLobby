@@ -53,6 +53,7 @@ function enc(t: Tile) {
 /**
  * Each step takes an island from the version it is keyed by to the next. Steps run on untrusted data before any
  * check, so they only add what the next version needs, and leave anything odd for the checks to refuse.
+ * Versions 3 to 5 need none: 4 only packs runs, 5 only allows air in a column, 6 only adds planting days.
  */
 const UPGRADES: Record<number, (island: Record<string, unknown>) => void> = {
   1: (s) => {
@@ -66,9 +67,6 @@ const UPGRADES: Record<number, (island: Record<string, unknown>) => void> = {
     }
     s.bags = {};
   },
-  3: () => {}, // version 4 only packs runs, and reads unpacked tiles as they are
-  4: () => {}, // version 5 only allows air in a column
-  5: () => {}, // version 6 only adds planting days: trees from before are grown
 };
 
 /** Files from before stacks stopped at LIMITS.stack hold up to this many blocks in a tile. */
@@ -143,7 +141,7 @@ export function fromSave(data: unknown): Island | string {
   } catch {
     return bad('nested too deep'); // the copy recurses, and JSON.parse takes a nesting deep enough to overflow it
   }
-  for (let v = d.version; v < SAVE_VERSION; v++) UPGRADES[v](s as unknown as Record<string, unknown>);
+  for (let v = d.version; v < SAVE_VERSION; v++) UPGRADES[v]?.(s as unknown as Record<string, unknown>);
   if (typeof s.id !== 'string' || !/^[0-9a-f]{32}$/.test(s.id)) return bad('island id');
   // names and mottos are cleaned as typed ones are: a file brings in nothing a player could not type
   const name = typeof s.name === 'string' ? clean(s.name) : '';

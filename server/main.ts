@@ -11,26 +11,27 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { MAX_LOAD } from '../shared/protocol.ts';
 import { Lobby } from './game.ts';
 
-const env = (name: string, fallback: number) => {
+/** A positive number from the environment, times scale; unset or wrong leaves it undefined, so the default holds. */
+const env = (name: string, scale = 1) => {
   const v = Number(process.env[name]);
-  return Number.isFinite(v) && v > 0 ? v : fallback;
+  return Number.isFinite(v) && v > 0 ? v * scale : undefined;
 };
 
-const PORT = env('PORT', 8080);
+const PORT = env('PORT') ?? 8080;
 const DIST = resolve(process.env.STATIC_DIR ?? join(import.meta.dirname, '..', 'dist'));
 // the address people open, such as https://sofa.example.com; link previews need it. Empty leaves those links relative
 const PUBLIC_URL = (process.env.PUBLIC_URL ?? '').replace(/\/+$/, '');
 if (PUBLIC_URL && !/^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(PUBLIC_URL)) throw new Error('PUBLIC_URL must look like https://sofa.example.com');
 const lobby = new Lobby({
-  maxPlayers: env('MAX_PLAYERS', 10),
-  maxIslands: env('MAX_ISLANDS', 20),
-  expiryMs: env('ISLAND_EXPIRY_SECONDS', 600) * 1000,
-  autosaveMs: env('AUTOSAVE_SECONDS', 60) * 1000,
-  idleMs: env('IDLE_SECONDS', 120) * 1000,
-  ratePerSec: env('RATE_PER_SECOND', 15),
-  rateBurst: env('RATE_BURST', 40),
-  wishMs: env('PET_WISH_SECONDS', 120) * 1000,
-  villagerMs: env('VILLAGER_SECONDS', 300) * 1000,
+  maxPlayers: env('MAX_PLAYERS'),
+  maxIslands: env('MAX_ISLANDS'),
+  expiryMs: env('ISLAND_EXPIRY_SECONDS', 1000),
+  autosaveMs: env('AUTOSAVE_SECONDS', 1000),
+  idleMs: env('IDLE_SECONDS', 1000),
+  ratePerSec: env('RATE_PER_SECOND'),
+  rateBurst: env('RATE_BURST'),
+  wishMs: env('PET_WISH_SECONDS', 1000),
+  villagerMs: env('VILLAGER_SECONDS', 1000),
 });
 
 const TYPES: Record<string, string> = {

@@ -1480,7 +1480,6 @@ function setVillager(info: Villager | null, now: number) {
 
 /** Does the tapped tile ask for walking, sitting, a door, the notice board, placing or removing? z: the level (see Aim). */
 function act([x, y]: XY, tool: Tool, z?: number) {
-  const is = S.island!;
   const g = grid();
   const m = me();
   if (!m) return;
@@ -1871,7 +1870,6 @@ const hook = {
     const r = canvas.getBoundingClientRect();
     return { x: r.left + sx, y: r.top + sy };
   },
-  /** The tile a tap at this page point lands on, on the island or in the room. */
   /** The tile a tap at a page point lands on, or null where it would land on another character, as tap() sees it. */
   pickAt(px: number, py: number) {
     const r = canvas.getBoundingClientRect();

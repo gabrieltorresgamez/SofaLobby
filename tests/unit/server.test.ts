@@ -132,6 +132,10 @@ describe('islands and joining', () => {
     expect(second.last('fail')).toMatchObject({ reason: 'busy' });
   });
 
+  it('keeps the default for a setting left unset', () => {
+    expect(new Lobby({ maxIslands: undefined, idleMs: 5 }).cfg).toMatchObject({ maxIslands: 20, idleMs: 5 });
+  });
+
   it('keeps the island while someone is on it, and drops it 10 minutes after the last player leaves', () => {
     const w = world();
     const h = w.host();

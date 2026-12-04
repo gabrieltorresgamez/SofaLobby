@@ -112,7 +112,6 @@ export async function nearTile(page: Page, o: { minDist?: number; maxDist?: numb
     for (let y = 0; y < is.w; y++) for (let x = 0; x < is.w; x++) {
       const d = Math.abs(x - m.x) + Math.abs(y - m.y);
       if (d < (o.minDist ?? 2) || d > (o.maxDist ?? 6)) continue;
-      const t = is.tiles[y * is.w + x];
       const grass = (gx: number, gy: number) => { const g = is.tiles[gy * is.w + gx]; return g && g.b.length === 1 && g.b[0] === 'grass' && !g.i && !taken.has(`${gx},${gy}`); };
       if (!grass(x, y) || !(o.free ?? []).every(([dx, dy]) => grass(x + dx, y + dy))) continue;
       if (!o.plotOk && !o.inside && inPlot(x, y)) continue;

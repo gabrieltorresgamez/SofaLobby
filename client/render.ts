@@ -5,14 +5,13 @@
 
 import { AIR, block, COLOURS, item, LIMITS, PET_COLOURS, SKIN_TONES, WATER as WATER_THING, WISHES } from '../shared/content.ts';
 import {
-  at, findPath, floors, ground, grown, height, isWater, laid, plotAt, roomAbove, run, shallow, stepKind, walkable, wallLine, type Island, type Pet, type Plot, type Tile,
+  at, findPath, floors, ground, grown, height, isWater, laid, plotAt, roomAbove, run, shallow, stepKind, walkable, wallLine, type Island, type Pet, type Tile,
 } from '../shared/island.ts';
-import { AUTUMN, BLOSSOM, INK, NIGHT_SIDES, PANEL, shade, sideTint, sunOf, tint, tintOf, type Part, type Season, type Sun, type Tint } from '../shared/palette.ts';
+import { AUTUMN, BLOSSOM, GROUNDS, INK, NIGHT_SIDES, PANEL, shade, sideTint, sunOf, tint, tintOf, type Part, type Season, type Sun, type Tint } from '../shared/palette.ts';
 import type { PlayerView } from '../shared/protocol.ts';
 
 export type XY = [number, number];
 const WATER = '#4a9fd8';
-const PLOT_GROUND = '#b9e58c';
 const LEAVES = '#5cbf68';
 const Z_WATER = -0.3; // the foot of the land
 const Z_SURFACE = 0.7; // the water's surface, just under the grass, so a pond looks filled and not like a pit
@@ -886,7 +885,7 @@ export class Renderer {
         const def = block(b[i]);
         const under = !!inlay && i === n - 2;
         const topBlock = under || i === b.length - 1 || b[i + 1] === AIR;
-        const colour = topBlock && inPlot && b[i] === 'grass' ? PLOT_GROUND : def?.colour ?? '#ff00ff';
+        const colour = topBlock && inPlot && b[i] === 'grass' ? GROUNDS.plot : def?.colour ?? '#ff00ff';
         const face = under ? inlay : def;
         const z0 = (i === 0 ? Z_WATER : i) + lift;
         this.box(c, x, y, z0, 1, 1, i + 1 + lift - z0, colour, { outline: this.outlines, topColour: topBlock ? (under ? inlay!.colour : colour) : undefined, tint: true });
@@ -1542,7 +1541,7 @@ export class Renderer {
       const S = LIMITS.plotSize, { x, y } = sc.site, k = sc.siteIn ?? 1;
       c.save();
       c.globalAlpha = 0.6 * k;
-      this.face(c, [[x - 0.5, y - 0.5], [x + S - 0.5, y - 0.5], [x + S - 0.5, y + S - 0.5], [x - 0.5, y + S - 0.5]], plotZ(is, sc.site), this.tint(PLOT_GROUND), false);
+      this.face(c, [[x - 0.5, y - 0.5], [x + S - 0.5, y - 0.5], [x + S - 0.5, y + S - 0.5], [x - 0.5, y + S - 0.5]], plotZ(is, sc.site), this.tint(GROUNDS.plot), false);
       c.globalAlpha = k;
       this.plotEdge(c, is, sc.site, 1);
       c.restore();
@@ -1609,7 +1608,7 @@ export class Renderer {
           c.translate(-sx, -sy);
           if (def && a.flat) {
             const corners: XY[] = [[a.x - 0.5, a.y - 0.5], [a.x + 0.5, a.y - 0.5], [a.x + 0.5, a.y + 0.5], [a.x - 0.5, a.y + 0.5]];
-            const colour = a.thing === 'grass' && plotAt(is, a.x, a.y) >= 0 ? PLOT_GROUND : def.colour;
+            const colour = a.thing === 'grass' && plotAt(is, a.x, a.y) >= 0 ? GROUNDS.plot : def.colour;
             this.face(c, corners, a.z, this.tint(colour), this.outlines);
             if (def.pattern && this.tw >= 24) this.pattern(c, def.pattern, a.x, a.y, a.z, sc);
           } else if (def?.onWater) this.deck(c, sc, a.x, a.y);

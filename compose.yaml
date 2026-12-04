@@ -5,14 +5,6 @@ services:
     ports:
       - "8080:8080"
     environment:
-      PORT: 8080
-      MAX_PLAYERS: 10
-      MAX_ISLANDS: 20
-      ISLAND_EXPIRY_SECONDS: 600
-      AUTOSAVE_SECONDS: 60
-      IDLE_SECONDS: 120
-      RATE_PER_SECOND: 15
-      RATE_BURST: 40
       PUBLIC_URL: https://sofa.fuet.ch # the address friends open; link previews need it
     restart: unless-stopped
     read_only: true

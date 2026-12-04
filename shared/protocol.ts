@@ -148,7 +148,6 @@ const ID_RE = /^[0-9a-f]{8}$/;
 export const MAX_SMALL = 2048; // bytes for every message except load
 export const MAX_LOAD = 600_000;
 
-/** Removes control characters and surrounding space, so labels and bubbles stay one clean line. */
 /** Text as players may send it: no control characters or line breaks, no space round it. */
 export const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').trim();
 

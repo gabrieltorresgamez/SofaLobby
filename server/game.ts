@@ -24,6 +24,7 @@ export interface Settings {
   villagerMs: number; // how long until the next villager visits
 }
 
+// the only place the defaults are written: a setting left out, or undefined, keeps its default here
 const DEFAULTS: Settings = {
   maxPlayers: 10, maxIslands: 20, expiryMs: 10 * 60_000, autosaveMs: 60_000, idleMs: 120_000, ratePerSec: 15, rateBurst: 40, wishMs: 120_000, villagerMs: 300_000,
 };
@@ -89,7 +90,7 @@ export class Lobby {
   getJson: (url: string) => Promise<unknown>;
 
   constructor(cfg: Partial<Settings> = {}, now = Date.now, log = (e: string) => console.log(`${new Date().toISOString()} ${e}`), getJson = fetchJson) {
-    this.cfg = { ...DEFAULTS, ...cfg };
+    this.cfg = { ...DEFAULTS, ...Object.fromEntries(Object.entries(cfg).filter(([, v]) => v !== undefined)) };
     this.now = now;
     this.log = log;
     this.getJson = getJson;
