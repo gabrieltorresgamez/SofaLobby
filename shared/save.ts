@@ -129,7 +129,12 @@ export function fromSave(data: unknown): Island | string {
   }
   const bad = (why: string) => `The file is damaged: ${why}.`;
   if (!d.island || typeof d.island !== 'object') return bad('no island');
-  const s = structuredClone(d.island) as SaveFile['island']; // upgraded on a copy: the caller's file stays as it was
+  let s: SaveFile['island'];
+  try {
+    s = structuredClone(d.island); // upgraded on a copy: the caller's file stays as it was
+  } catch {
+    return bad('nested too deep'); // the copy recurses, and JSON.parse takes a nesting deep enough to overflow it
+  }
   for (let v = d.version; v < SAVE_VERSION; v++) UPGRADES[v](s as unknown as Record<string, unknown>);
   if (typeof s.id !== 'string' || !/^[0-9a-f]{32}$/.test(s.id)) return bad('island id');
   if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > LIMITS.islandName) return bad('island name');

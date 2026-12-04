@@ -1,4 +1,4 @@
-// Renders the pictures for the README and for link previews: a lived-in island at dusk, with its windows and campfire lit,
+// Renders the pictures for the README and for link previews: a lived-in island in the golden hour, with long shadows,
 // built as a save file and loaded by its host, with five players: two on the sofa, two round a campfire on the beach, and
 // one who jumps off the roof. Kept sparse on purpose, so it reads at a glance. PREVIEW_TIME sets another time of day.
 //   client/public/preview.png  the still, 1200 by 630, mid-jump: link previews show no animation
@@ -50,6 +50,7 @@ clear(0, 3);
 put(0, 3, 'ladder'); // against the porch roof, away from the jump: a jump counts as ten steps, so the ladder would win
 for (const [x, y, f] of [[1, 3, 'flower-pink'], [3, 3, 'flower-yellow'], [4, 3, 'flower-pink']]) { clear(x, y); put(x, y, f); }
 for (const [x, y] of [[0, 5], [0, 0]]) { clear(x, y); put(x, y, 'tree'); } // none by where Jo lands, so the fall stands out
+at(is, px + 7, py + 4).i = 'tree'; // a wild one on the open green past the plot, as the island grows them
 for (const x of [2, 3, 4]) { clear(x, 5); put(x, 5, 'sofa'); }
 for (const [x, y] of [[1, 8], [2, 7], [2, 8]]) clear(x, y);
 put(2, 8, 'campfire'); // on the beach
@@ -57,8 +58,8 @@ const dir = mkdtempSync(`${tmpdir()}/sofa-preview-`), file = `${dir}/save.json`;
 writeFileSync(file, JSON.stringify(toSave(is)));
 
 const b = await chromium.launch();
-// dusk by every player's own clock; the camera's clock is a fake one, so its frames can be taken on the beat
-const EVENING = new Date(process.env.PREVIEW_TIME ?? '2026-12-04T19:40:00');
+// the golden hour by every player's own clock; the camera's clock is a fake one, so its frames can be taken on the beat
+const EVENING = new Date(process.env.PREVIEW_TIME ?? '2026-12-04T18:30:00');
 const mk = async (name, look, { key, camera } = {}) => {
   // 800 by 420 at one and a half times: 1200 by 630 pixels, with the scene and the names big enough for a small preview
   const ctx = await b.newContext({ viewport: { width: 800, height: 420 }, deviceScaleFactor: 1.5, bypassCSP: true });

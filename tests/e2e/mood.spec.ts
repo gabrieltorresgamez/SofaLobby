@@ -17,6 +17,13 @@ test('night follows each player\'s own clock: the same island is dark for one an
   // water at night: red 78%, green 82%, blue as by day (#4a9fd8 → #3a82d8)
   await expect.poll(() => corner(a.page)).toEqual([0x3a, 0x82, 0xd8]);
   await expect.poll(() => corner(b.page)).toEqual([0x4a, 0x9f, 0xd8]);
+  // and the sun: the trees throw shadows for the one at noon, and none for the one at night
+  const shadows = (p: import('@playwright/test').Page) => p.evaluate(() => {
+    const R = (window as any).__sofa.R;
+    return !!R.sun && [...(R.shadows?.memo.values() ?? [])].some((s: unknown[]) => s.length > 0);
+  });
+  await expect.poll(() => shadows(b.page)).toBe(true);
+  expect(await shadows(a.page)).toBe(false);
   // the lantern can be built by anyone, and it lights up only at night
   await a.page.getByRole('button', { name: 'Build', exact: true }).click();
   await a.page.getByRole('button', { name: 'More' }).click();

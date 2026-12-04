@@ -1229,6 +1229,17 @@ describe('idle, autosave and saving', () => {
     c.send({ type: 'load', key: key('a'), char: ch('Host'), save: { game: 'sofa-lobby', version: 7 } });
     expect(c.last('fail')).toMatchObject({ reason: 'save', detail: expect.stringMatching(/newer version/) });
   });
+
+  it('refuses a save nested too deep to copy, and goes on', () => {
+    // JSON.parse takes it, but copying it for the upgrades ran out of stack and threw, which took the whole server down
+    const w = world();
+    const c = w.client();
+    const deep = '['.repeat(280_000) + ']'.repeat(280_000);
+    const msg = JSON.stringify({ type: 'load', key: key('a'), char: ch('Host'), save: { game: 'sofa-lobby', version: 5, island: { id: 'x' } } });
+    c.raw(msg.replace('"id":"x"', `"id":"x","junk":${deep}`));
+    expect(c.last('fail')).toMatchObject({ reason: 'save', detail: expect.stringMatching(/nested too deep/) });
+    expect(w.host('b', 'Next').last('welcome')).toBeDefined();
+  });
 });
 
 describe('rooms', () => {

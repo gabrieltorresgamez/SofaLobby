@@ -123,7 +123,16 @@ server.on('upgrade', (req, socket, head) => {
     const session = lobby.connect({ send: (t) => ws.readyState === ws.OPEN && ws.send(t), close: () => ws.close() });
     alive.add(ws);
     ws.on('pong', () => alive.add(ws));
-    ws.on('message', (data, binary) => (binary ? session.reject('binary') : session.receive(data.toString())));
+    ws.on('message', (data, binary) => {
+      // a message that throws ends its own connection, never the server and every island on it
+      try {
+        if (binary) session.reject('binary');
+        else session.receive(data.toString());
+      } catch (e) {
+        lobby.log(`message failed: ${String(e).slice(0, 200)}`);
+        ws.close();
+      }
+    });
     ws.on('close', () => session.closed());
     ws.on('error', () => session.closed());
   });

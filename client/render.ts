@@ -5,9 +5,9 @@
 
 import { AIR, block, COLOURS, item, LIMITS, PET_COLOURS, SKIN_TONES, WATER as WATER_THING, WISHES } from '../shared/content.ts';
 import {
-  at, findPath, ground, height, isWater, laid, plotAt, roomAbove, run, shallow, stepKind, walkable, wallLine, type Island, type Pet, type Plot, type Tile,
+  at, findPath, floors, ground, height, isWater, laid, plotAt, roomAbove, run, shallow, stepKind, walkable, wallLine, type Island, type Pet, type Plot, type Tile,
 } from '../shared/island.ts';
-import { INK, NIGHT_SIDES, PANEL, shade, tint, tintOf, type Part, type Tint } from '../shared/palette.ts';
+import { INK, NIGHT_SIDES, PANEL, shade, sideTint, sunOf, tint, tintOf, type Part, type Sun, type Tint } from '../shared/palette.ts';
 import type { PlayerView } from '../shared/protocol.ts';
 
 export type XY = [number, number];
@@ -124,6 +124,64 @@ const SNOW = '#f4f6fb';
 /** Things too small, too warm or too lit for snow to settle on. */
 const NO_SNOW = new Set(['flower', 'lantern', 'campfire', 'reeds', 'ladder', 'pad', 'arrow', 'switch', 'door']);
 const DAY_SHAPES = new Set(['flower', 'lantern', 'gate', 'switch', 'pad', 'arrow', 'campfire']);
+
+/** Shadow casters for things not shaped like one box: [half the width, from, to] above the ground they stand on. */
+const SHAPE_SHADOWS: Record<string, [number, number, number][]> = {
+  tree: [[0.09, 0, 0.6], [0.36, 0.6, 1.45], [0.21, 1.45, 1.85]], // a trunk under the leaves, so the shadow shows the gap
+  parasol: [[0.03, 0, 1.2], [0.5, 1.2, 1.44]],
+  lantern: [[0.08, 0, 1.3]],
+};
+/** What on a tile casts a shadow, as upright boxes [half the width, from level, to level]: each run of blocks and its thing. */
+function casters(t: Tile): [number, number, number][] {
+  if (isWater(t) || isBridge(t)) return [];
+  const out: [number, number, number][] = [];
+  const inlay = laid(t) ? run(t) - 1 : -1; // a laid path is only the ground's top face
+  for (let k = 0, lo = -1; k <= t.b.length; k++) {
+    const solid = k < t.b.length && t.b[k] !== AIR && k !== inlay;
+    if (solid && lo < 0) lo = k;
+    else if (!solid && lo >= 0) { out.push([0.5, lo, k]); lo = -1; }
+  }
+  const def = t.i ? item(t.i) : undefined;
+  // what is walked over or through casts none, and neither does a fire
+  if (def && !def.walk && !def.inWall && def.shape !== 'campfire') {
+    for (const [w, a, b] of SHAPE_SHADOWS[def.shape] ?? [[0.35, 0, def.height ?? 0]]) if (b > 0.4) out.push([w, height(t) + a, height(t) + b]);
+  }
+  return out;
+}
+/** The outline round some points, all turning the same way, so shadows filled together darken where they overlap only once. */
+function hull(p: XY[]): XY[] {
+  p.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: XY, a: XY, b: XY) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const side = (pts: XY[]) => {
+    const h: XY[] = [];
+    for (const q of pts) {
+      while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], q) <= 0) h.pop();
+      h.push(q);
+    }
+    h.pop();
+    return h;
+  };
+  return [...side(p), ...side([...p].reverse())];
+}
+/** A convex outline cut to the square from (x0, y0) to (x1, y1) on the grid: cheaper to fill than a clip is to set. */
+function cut(p: XY[], x0: number, y0: number, x1: number, y1: number): XY[] {
+  for (const [k, lim, side] of [[0, x0, 1], [0, x1, -1], [1, y0, 1], [1, y1, -1]] as const) {
+    const q: XY[] = [];
+    p.forEach((a, i) => {
+      const b = p[(i + 1) % p.length], ina = (a[k] - lim) * side >= 0;
+      if (ina) q.push(a);
+      if (ina !== (b[k] - lim) * side >= 0) {
+        const t = (lim - a[k]) / (b[k] - a[k]);
+        q.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      }
+    });
+    p = q;
+  }
+  return p;
+}
+/** The shadow of an upright box of half-width w on (cx, cy): its square, carried away from the sun (v) from a to b tiles. */
+const sweep = (cx: number, cy: number, w: number, a: number, b: number, [vx, vy]: XY) =>
+  hull([a, b].flatMap((k) => [[-w, -w], [w, -w], [w, w], [-w, w]].map(([dx, dy]): XY => [cx + dx - vx * k, cy + dy - vy * k])));
 
 const zAt = (is: Island, x: number, y: number) => {
   const t = at(is, x, y);
@@ -323,6 +381,12 @@ export class Renderer {
   tintNow: Tint | null = null; // the time of day's tint (with the weather's touch), or none by plain day
   light = ''; // the part of the day and the weather the picture was drawn for
   snow = false; // it is snowing where the island is: snow lies on it
+  sun: Sun | null = null; // sunlight: sides lit warm and turned away cool, and shadows on the ground
+  sunV: XY = [0, 0]; // the way to the sun on the grid, turned as the view is
+  // what casts shadows on each tile, how high each tile's tallest caster reaches, and each top face's shadows once worked
+  // out: kept but near what changes, so the picture's steps for the waves and trees cost nothing more
+  shadows: { casts: [number, number, number][][]; tops: Float32Array; maxTop: number; memo: Map<number, XY[][]>; light: string } | null = null;
+  recheck = true; // something changed: the shadows are kept only where it could not have touched them
   foot: XY = [0, 1]; // the way beds run in this view, from the scene
   // what the current draw call projects with
   ox = 0;
@@ -428,15 +492,20 @@ export class Renderer {
     const { ctx, dpr } = this;
     this.foot = sc.foot ?? [0, 1];
     const part = sc.inside ? 'day' : sc.part ?? 'day', weather = sc.inside ? null : sc.weather ?? null;
-    const snow = weather === 'snow', light = `${part} ${weather}`;
+    const sun = sc.inside ? null : sunOf(part, weather), [fx, fy] = this.foot;
+    const sunV: XY = sun ? [sun.to[0] * fy + sun.to[1] * fx, sun.to[1] * fy - sun.to[0] * fx] : [0, 0]; // the island's +x is (fy, -fx) here
+    const snow = weather === 'snow', light = `${part} ${weather} ${sunV}`;
     if (light !== this.light || snow !== this.snow) {
       this.light = light;
+      this.sun = sun;
+      this.sunV = sunV;
       this.night = part === 'dusk' || part === 'night';
       const t = tintOf(part, weather);
       this.tintNow = t.every((v, i) => v === [1, 1, 1, 0][i]) ? null : t;
       this.snow = snow;
       this.dirty = true; // colours and snow switch at once: they never animate
     }
+    if (this.dirty) this.recheck = true; // the island changed, or the view turned or moved
     const anyRipple = sc.now - sc.joinT0 < 500;
     const key = sc.reduced || this.tw < 24 ? '' : String(Math.floor(sc.now / TICK));
     const dxs = (this.cam.x - this.cam.y - (this.cacheCam.x - this.cacheCam.y)) * this.tw / 2;
@@ -514,6 +583,12 @@ export class Renderer {
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     const Wc = this.W + 2 * this.M;
     const Hc = this.H + 2 * this.M;
+    // the sea under it all, so the picture has no see-through gaps: a shadow multiplied on the soft edge between two
+    // water faces would let its own light colour through there
+    if (!sc.inside) {
+      c.fillStyle = this.tint(WATER);
+      c.fillRect(0, 0, Wc, Hc);
+    }
     const ripple = sc.now - sc.joinT0 < 500 && !sc.reduced && !sc.inside;
     const mid = is.w / 2;
     if (sc.inside) this.walls(c, is.w);
@@ -650,6 +725,7 @@ export class Renderer {
     if (!o.from && (isWater(t) || isBridge(t))) {
       this.face(c, [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]], Z_SURFACE + lift, this.tint(WATER), false);
       if (this.tw >= 24) this.pattern(c, 'waves', x, y, Z_SURFACE + lift, sc);
+      if (this.sun) this.shadowOn(c, is, x, y, Z_SURFACE, lift);
     }
     if (isBridge(t)) {
       if (!o.skip && !o.from) this.deck(c, sc, x, y, lift);
@@ -679,6 +755,7 @@ export class Renderer {
         if (b[i] === 'window') this.windows(c, x, y, i + lift);
         if (b[i] === 'speaker') this.speaker(c, x, y, i + lift);
         if (topBlock && face?.pattern && this.tw >= 24) this.pattern(c, face.pattern, x, y, i + 1 + lift, sc);
+        if (topBlock && this.sun) this.shadowOn(c, is, x, y, i + 1, lift);
       }
       // snow lies on the top of the column only: nothing under an overhang gets any
       if (this.snow && !o.from && b.length && item(t.i ?? '')?.shape !== 'campfire') this.snowCap(c, x, y, (inlay && b.length === n ? n - 1 : b.length) + lift, 1);
@@ -697,6 +774,131 @@ export class Renderer {
     this.box(c, x, y, top - deck, 1, 1, deck, def.colour, { outline: this.outlines, tint: true });
     if (this.tw >= 24) this.pattern(c, 'planks', x, y, top, sc);
     if (this.snow) this.snowCap(c, x, y, top, 1);
+  }
+
+  /**
+   * Is a thing on (x, y)'s top face at level z in a shadow? Asked after that face is drawn, so its shadows are known. It
+   * looks near the edge towards the sun, clear of the shadow the thing itself throws from its foot.
+   */
+  inShadow(is: Island, x: number, y: number, z: number) {
+    const polys = this.shadowsOf(is).memo.get((y * is.w + x) * 64 + Math.round(z * 2));
+    const px = x + this.sunV[0] * 0.45, py = y + this.sunV[1] * 0.45;
+    // inside an outline that turns this way: on the inner side of every edge
+    return !!polys?.some((p) => p.every(([ax, ay], k) => {
+      const [bx, by] = p[(k + 1) % p.length];
+      return (bx - ax) * (py - ay) - (by - ay) * (px - ax) >= 0;
+    }));
+  }
+
+  /**
+   * What casts shadows on each tile of the grid on view. After a change, in the same light, the shadows already worked out
+   * are kept, but for those near a tile whose casters changed: a block built is a small change, a zoom none at all.
+   */
+  shadowsOf(is: Island) {
+    const old = this.shadows;
+    if (old && !this.recheck && old.tops.length === is.tiles.length) return old;
+    this.recheck = false;
+    const casts = is.tiles.map(casters), tops = Float32Array.from(casts, (cs) => Math.max(0, ...cs.map((k) => k[2])));
+    const sh = { casts, tops, maxTop: Math.max(0, ...tops), memo: new Map<number, XY[][]>(), light: this.light };
+    if (old && old.light === this.light && old.tops.length === tops.length) {
+      const w = is.w, r = Math.ceil(Math.max(old.maxTop, sh.maxTop) * (this.sun?.len ?? 0)) + 2, near = new Uint8Array(tops.length);
+      let changed = 0;
+      casts.forEach((cs, i) => {
+        const was = old.casts[i];
+        if (cs.length === was.length && cs.every((k, j) => k[0] === was[j][0] && k[1] === was[j][1] && k[2] === was[j][2])) return;
+        changed++;
+        const x = i % w, y = (i - x) / w;
+        for (let v = Math.max(0, y - r); v <= Math.min(w - 1, y + r); v++) near.fill(1, v * w + Math.max(0, x - r), v * w + Math.min(w - 1, x + r) + 1);
+      });
+      if (changed < 200) for (const [k, p] of old.memo) if (!near[Math.floor(k / 64)]) sh.memo.set(k, p);
+    }
+    return (this.shadows = sh);
+  }
+
+  /**
+   * The shadows on the top face of (x, y) at level z, from whatever stands between it and the sun: each caster's square
+   * carried away from the sun as far as its height throws it, filled together and kept to this face. A multiply, so what
+   * lies in shadow keeps its colour, only darker and cooler.
+   */
+  shadowOn(c: CanvasRenderingContext2D, is: Island, x: number, y: number, z: number, lift = 0) {
+    const sh = this.shadowsOf(is), key = (y * is.w + x) * 64 + Math.round(z * 2);
+    let polys = sh.memo.get(key);
+    if (!polys) {
+      polys = [];
+      const { len } = this.sun!, [vx, vy] = this.sunV, reach = (sh.maxTop - z) * len + 1;
+      // casters lie within a tile and a half of the line from here towards the sun, as far as the tallest one's shadow reaches
+      const x0 = Math.max(0, Math.floor(x - 1.5 + Math.min(0, vx * reach))), x1 = Math.min(is.w - 1, Math.ceil(x + 1.5 + Math.max(0, vx * reach)));
+      const y0 = Math.max(0, Math.floor(y - 1.5 + Math.min(0, vy * reach))), y1 = Math.min(is.w - 1, Math.ceil(y + 1.5 + Math.max(0, vy * reach)));
+      for (let cy = y0; cy <= y1; cy++) {
+        for (let cx = x0; cx <= x1; cx++) {
+          const i = cy * is.w + cx;
+          if (sh.tops[i] <= z || Math.abs((cx - x) * vy - (cy - y) * vx) > 1.5 || (cx - x) * vx + (cy - y) * vy < -1.5) continue;
+          for (const [w, lo, hi] of sh.casts[i]) {
+            if (hi <= z) continue;
+            const a = (Math.max(lo, z) - z) * len, b = (hi - z) * len;
+            // the bounds of the square carried from a to b reach this face: only then its outline
+            if (cx + w - Math.min(a * vx, b * vx) > x - 0.5 && cx - w - Math.max(a * vx, b * vx) < x + 0.5
+              && cy + w - Math.min(a * vy, b * vy) > y - 0.5 && cy - w - Math.max(a * vy, b * vy) < y + 0.5) polys.push(sweep(cx, cy, w, a, b, this.sunV));
+          }
+        }
+      }
+      sh.memo.set(key, polys);
+    }
+    if (!polys.length) return;
+    // a little over a front edge where the next tile drawn covers it again, as both sides of a shared edge are soft: so no
+    // light seam shows where two shadowed faces meet
+    const e = 4 / this.tw, over = (n?: Tile) => !!n && (isWater(n) || isBridge(n) ? z <= Z_SURFACE : run(n) >= z);
+    const ex = over(at(is, x + 1, y)) ? e : 0, ey = over(at(is, x, y + 1)) ? e : 0;
+    this.shadowFill(c, polys.map((p) => cut(p, x - 0.5, y - 0.5, x + 0.5 + ex, y + 0.5 + ey)), [], z + lift);
+  }
+
+  /**
+   * Shadow polygons on the level z, kept to the given outlines if any, multiplied in the sun's shadow tint. All are filled
+   * at once, so where they overlap it is no darker.
+   */
+  shadowFill(c: CanvasRenderingContext2D, polys: XY[][], on: XY[][], z: number) {
+    const path = (pts: XY[]) => {
+      pts.forEach(([u, v], k) => {
+        const [sx, sy] = this.P(u, v, z);
+        if (k) c.lineTo(sx, sy); else c.moveTo(sx, sy);
+      });
+      c.closePath();
+    };
+    const [r, g, b] = this.sun!.shadow;
+    c.save();
+    c.beginPath();
+    if (on.length) {
+      on.forEach(path);
+      c.clip();
+    }
+    c.beginPath();
+    polys.forEach(path);
+    c.globalCompositeOperation = 'multiply';
+    c.fillStyle = `rgb(${r * 255}, ${g * 255}, ${b * 255})`;
+    c.fill();
+    c.restore();
+  }
+
+  /**
+   * A character's shadow, h levels tall from its feet at pz, on the open ground under it. It lies only on tiles level with
+   * that ground, open to the sky, with nothing standing on them or in front of them to cover it: it stops at a wall, a
+   * step, a sofa or a tree. Up in the air in a fall, it waits on the ground below.
+   */
+  figureShadow(c: CanvasRenderingContext2D, is: Island, px: number, py: number, pz: number, h: number) {
+    const t = at(is, Math.round(px), Math.round(py));
+    const g = t ? floors(t).filter((f) => f <= pz + 0.05).pop() : undefined;
+    if (g === undefined) return;
+    const sh = this.shadowsOf(is), { len } = this.sun!;
+    const poly = sweep(px, py, 0.21, (pz - g) * len, (pz + h - g) * len, this.sunV);
+    const top = (x: number, y: number) => (x < 0 || y < 0 || x >= is.w || y >= is.w ? 0 : sh.tops[y * is.w + x]);
+    const on: XY[][] = [];
+    const us = poly.map((q) => q[0]), vs = poly.map((q) => q[1]);
+    for (let y = Math.round(Math.min(...vs)); y <= Math.round(Math.max(...vs)); y++) {
+      for (let x = Math.round(Math.min(...us)); x <= Math.round(Math.max(...us)); x++) {
+        if (top(x, y) === g && [[1, 0], [0, 1], [1, 1]].every(([dx, dy]) => top(x + dx, y + dy) <= g + 0.45)) on.push([[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]]);
+      }
+    }
+    if (on.length) this.shadowFill(c, [poly], on, g);
   }
 
   face(c: CanvasRenderingContext2D, pts: XY[], z: number, colour: string, outline: boolean) {
@@ -718,7 +920,7 @@ export class Renderer {
 
   /** An upright box centred on (cx, cy): left side at 85%, right side at 72% of its colour. */
   box(c: CanvasRenderingContext2D, cx: number, cy: number, z0: number, w: number, d: number, h: number, colour: string,
-    o: { outline?: boolean; shades?: [number, number]; topColour?: string; tint?: boolean } = {}) {
+    o: { outline?: boolean; shades?: [number, number]; topColour?: string; tint?: boolean; shaded?: boolean } = {}) {
     const [l, r] = o.tint && this.tintNow ? NIGHT_SIDES : o.shades ?? [0.85, 0.72]; // tinted light: gentler sides, so they stay readable
     if (o.tint && this.tintNow) {
       colour = this.tint(colour);
@@ -742,9 +944,14 @@ export class Renderer {
         c.stroke();
       }
     };
-    quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], shade(colour, l));
-    quad([[x1, y1, z1], [x1, y0, z1], [x1, y0, z0], [x1, y1, z0]], shade(colour, r));
-    quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], o.topColour ?? colour);
+    // in sunlight, a side is as warm and bright as it faces the sun: the left side faces the grid's +y, the right its +x.
+    // In a shadow, the top is shaded as the ground is, and both sides are as a side turned away from the sun
+    const sun = o.tint ? this.sun : null, sides = sun?.sides, inShade = !!(sun && o.shaded);
+    const lit = (k: number) => tint(colour, sideTint(sides!, inShade ? 0 : Math.max(0, this.sunV[k])));
+    quad([[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]], sides ? lit(1) : shade(colour, l));
+    quad([[x1, y1, z1], [x1, y0, z1], [x1, y0, z0], [x1, y1, z0]], sides ? lit(0) : shade(colour, r));
+    const top = o.topColour ?? colour;
+    quad([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], inShade ? tint(top, sun!.shadow) : top);
   }
 
   pattern(c: CanvasRenderingContext2D, kind: string, x: number, y: number, z: number, sc: Scene) {
@@ -850,9 +1057,10 @@ export class Renderer {
     const t0 = at(is, x, y);
     const snowy = this.snow && !NO_SNOW.has(def.shape) && (!t0 || roomAbove(t0, z) === Infinity);
     const parts: number[][] = [];
+    const shaded = tinted && !!this.sun && this.inShadow(is, x, y, z); // standing in another's shadow: in shade all over
     const b = (dx: number, dy: number, dz: number, w: number, d: number, h: number, colour: string, outline = this.outlines) => {
       if (snowy) parts.push([dx, dy, dz + h, w, d]);
-      this.box(c, x + dx * scale, y + dy * scale, z + dz * scale, w * scale, d * scale, h * scale, colour, { outline, tint: tinted });
+      this.box(c, x + dx * scale, y + dy * scale, z + dz * scale, w * scale, d * scale, h * scale, colour, { outline, tint: tinted, shaded });
     };
     this.itemShape(c, sc, def, name, x, y, z, scale, b);
     if (snowy && parts.length) {
@@ -1429,6 +1637,7 @@ export class Renderer {
       this.waterline(c, p.fx, p.fy, 0.26);
       hop = reduced ? 0 : Math.floor(now / TICK) % 2; // in step with the waves
     }
+    if (this.sun && !wet) this.figureShadow(c, is, p.fx, p.fy, p.fz, v.sit && !p.path.length ? 1.27 : 1.67);
     c.translate(0, -lift - hop);
     // sitting: a shorter body, so the head sits low on the seat, and back in it; it settles once the walk there is done
     retarget(p.seat, v.sit && !p.path.length ? 1 : 0, now, reduced ? 1 : 150);

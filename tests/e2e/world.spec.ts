@@ -224,7 +224,7 @@ test('sits down on the ground with the Sit button, stands up to walk, and draws 
   // the host's city can set the part of the day; the picture is redrawn in its light, the weather's touch included
   for (const part of ['morning', 'golden', 'dusk', 'night', 'day']) {
     await a.page.evaluate((part) => { (window as any).__sofa.S.sun = part; (window as any).__sofa.S.weather = 'clouds'; }, part);
-    await expect.poll(() => a.page.evaluate(() => (window as any).__sofa.R.light)).toBe(`${part} clouds`);
+    await expect.poll(() => a.page.evaluate(() => (window as any).__sofa.R.light)).toMatch(new RegExp(`^${part} clouds `)); // then the way to the sun
   }
   expect(a.errors).toEqual([]);
   await a.close();

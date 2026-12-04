@@ -94,6 +94,23 @@ export function clockPart(d: Date): Part {
   };
   return dayPart(d.getTime(), [day(-1), day(0), day(1)]);
 }
+/**
+ * Sunlight, in clear weather or with the weather off, from the morning to the golden hour: where the sun is seen from the
+ * island (x east, y south: low in the east-north-east in the morning, high in the south by day, low in the south-west in
+ * the golden hour), how long a shadow falls for each level of height, in tiles, the tint of what lies in a shadow, and the
+ * tints of a side turned away from the sun and of one facing it. By day the sides keep their 85% and 72%. From dusk the
+ * sun is down, and grey weather hides it.
+ */
+export type Sun = { to: [number, number]; len: number; shadow: Tint; sides?: [Tint, Tint] };
+const SUNS: Partial<Record<Part, Sun>> = {
+  morning: { to: [0.8, -0.6], len: 1, shadow: [0.84, 0.83, 0.96, 0], sides: [[0.86, 0.86, 0.98, 0], [1, 0.97, 0.95, 0]] },
+  day: { to: [0.45, 0.89], len: 0.35, shadow: [0.86, 0.86, 0.94, 0] },
+  golden: { to: [-0.6, 0.8], len: 1.3, shadow: [0.8, 0.78, 0.96, 0], sides: [[0.84, 0.84, 1, 0], [1, 0.97, 0.88, 0.05]] }, // warm in the sun, cool away from it
+};
+export const sunOf = (part: Part, weather?: string | null): Sun | null => (!weather || weather === 'clear' ? SUNS[part] ?? null : null);
+/** The tint of a side that faces the sun by `a`: 0 turned away from it or edge on, 1 square on. */
+export const sideTint = ([away, facing]: [Tint, Tint], a: number): Tint => away.map((v, i) => v + (facing[i] - v) * a) as Tint;
+
 /** In any tinted light, sides are shaded more gently: left at 92%, right at 84%. */
 export const NIGHT_SIDES: [number, number] = [0.92, 0.84];
 

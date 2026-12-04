@@ -249,7 +249,8 @@ All checks run on the server, in one place. Players' devices are never trusted.
 | Only the host saves, loads, kicks or bans | The server knows who created the island |
 | Game rules: tile free, building rights, seat taken | One copy of the rules for everyone |
 | Player key matches the plot's fingerprint | A typed name is not proof of identity |
-| Loaded save file is valid | A save file is untrusted input |
+| Loaded save file is valid, and nested no deeper than copying it can take | A save file is untrusted input |
+| A message that throws closes only its own connection | One bad message cannot take down every island |
 | Cap on running islands | Protects the homelab's memory |
 | Rare items come from the builder's bag, onto their own plot or room | Nobody builds rare items they do not have, or on someone else's land |
 | A trade goes through only if both still hold the items | Nobody trades away what they no longer have |
@@ -322,7 +323,7 @@ Later:
 - [x] Snow that lies on things while it snows. See Snow that lies on things.
 - [x] Sitting on the ground, on a ledge or a roof's edge, and on the beach by the water. See Sitting anywhere.
 - [x] Requests that teach tidying a patch before the home, and the campfire requests. See Requests for tidying and the campfire.
-- [ ] A golden hour that looks like one. The tint alone makes it only a little warmer than the day. Low sunlight would sell it: long soft shadows from blocks, trees and characters away from the sun, sides facing the sun lit warm and the other sides cool. Shadows would also help the day and the night. They would need a shadow pass over the terrain picture, made again when the part of the day changes, and the contrast rules would have to hold on shaded faces.
+- [x] A golden hour that looks like one: sunlight from the morning to the golden hour, with shadows from blocks, trees, furniture and characters, and sides lit warm towards the sun and cool away from it. See A day that goes round.
 
 Notes for real-time weather:
 
@@ -347,7 +348,9 @@ Built on 4 December 2026.
 - By each player's own clock, which is never sent: morning from 6:00, day from 9:00, the golden hour from 17:45, dusk from 19:15 and night from 20:00 to 6:00, so friends in different time zones each see their own time.
 - When the weather follows the host's city, the host can tick "Morning, golden hour and night follow the sun there too". Then the server asks Open-Meteo for sunrise and sunset with the weather and tells everyone only the part of the day, never the times: morning from half an hour before sunrise to two and a half hours after, the golden hour in the hour and a half before sunset, dusk for 45 minutes after it. It hints at where the host lives no more than the weather does, and the menu note says so. Turning the weather off turns this off too.
 - It goes with the weather: clouds and storms mute the golden hour halfway to day and darken the dusk, fog pales the morning, and rain at night is darker still.
-- The Look and colour rules hold: every top face keeps 3:1 against the ink at every part of the day in every weather (the lowest is dusk under clouds), every side 2.45:1 (roof coral's side on a rainy night), and a test checks each one. Colours do not animate: the tint changes in one step when the part of the day changes.
+- The sun is out from the morning to the golden hour, in clear weather or with the weather off: low in the east-north-east in the morning, high in the south by day, and low in the south-west in the golden hour. Blocks, trees, furniture and characters throw shadows away from it onto the ground, the water and the tops of blocks: long in the morning and the golden hour, short by day. A shadow keeps the colour under it, only darker and a little cool. In the morning and the golden hour, a side facing the sun is lit warm and a side turned away from it is cool; by day the sides keep their 85% and 72%. A thing standing in another's shadow is in shade all over. A character's shadow lies only on open ground at their feet, stops at walls and steps, and waits on the ground below during a fall; a swimmer has none. The shadows turn with the view. From dusk, under clouds, in fog, rain, snow or a storm, and in rooms there is no sun.
+- The shadows are worked out once and kept. After a change, only those near what changed are worked out again, so a zoom, a pan and the 800 ms steps cost nothing more. Measured with Playwright, a whole new picture takes 1 to 3 ms more on a medium island (6 to 9 ms in all) and 10 to 22 ms more on a huge one (110 to 190 ms in all).
+- The Look and colour rules hold: every top face keeps 3:1 against the ink at every part of the day in every weather (the lowest is dusk under clouds), every side 2.45:1 (roof coral's side on a rainy night), a top in a shadow 3:1, or 2.45:1 in the golden hour (the water, 2.56), and a sunlit side 2.45:1 (the lowest is 2.87). A test checks each one. Colours do not animate: the tint changes in one step when the part of the day changes.
 
 ## Snow that lies on things
 
@@ -631,7 +634,7 @@ Running it in the homelab:
 Privacy notice, link preview and search:
 
 - A privacy notice at `/privacy/` follows the Swiss Federal Act on Data Protection, in the same form as the notices on fuet.ch. It covers the proxy's request log, country check and 7-day deletion, what the game handles and for how long, the player key, island links, save files and the browser's local storage. It names the operator, and it is linked from the character screen, the start screen and the menu.
-- The page has a title, a description, a canonical link and Open Graph tags for link previews. The preview picture is 1200 by 630 pixels, a still of the island at dusk with five players, kept sparse so it reads at a glance: two on the sofa, two round a campfire, and Jo caught in the middle of a jump off the roof, rendered by `scripts/preview.mjs`. The README shows a 9.6-second loop of the same scene instead, `docs/preview.gif` from the same script with `--gif`: the jump, the dizzy landing and the climb back up the ladder. It loops on a whole number of the water's, trees' and fire's beats, so it has no jump at the seam. Link previews stay a still picture, because most chat apps show no animation there. Both are rendered again when the look changes.
+- The page has a title, a description, a canonical link and Open Graph tags for link previews. The preview picture is 1200 by 630 pixels, a still of the island in the golden hour with five players, kept sparse so it reads at a glance: two on the sofa, two round a campfire, and Jo caught in the middle of a jump off the roof, with long shadows towards a tree on the green, rendered by `scripts/preview.mjs`. The README shows a 9.6-second loop of the same scene instead, `docs/preview.gif` from the same script with `--gif`: the jump, the dizzy landing and the climb back up the ladder. It loops on a whole number of the water's, trees' and fire's beats, so it has no jump at the seam. Link previews stay a still picture, because most chat apps show no animation there. Both are rendered again when the look changes.
 - There is no sitemap, robots.txt or structured data. The site has two pages, and crawlers may read both.
 
 ## Implementation order

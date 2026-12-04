@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCKS, COLOURS, ITEMS, SKIN_TONES } from '../../shared/content.ts';
-import { CHECKS, clockPart, contrast, dayPart, GROUNDS, INK, MIN_CHECKS, night, NIGHT_SIDES, PARTS, shade, tint, tintOf, WEATHERS } from '../../shared/palette.ts';
+import { CHECKS, clockPart, contrast, dayPart, GROUNDS, INK, MIN_CHECKS, night, NIGHT_SIDES, PARTS, shade, sideTint, sunOf, tint, tintOf, WEATHERS } from '../../shared/palette.ts';
 
 describe('palette', () => {
   it.each(CHECKS)('%s (%s) is at its listed contrast %s:1', (_what, hex, listed, against = INK) => {
@@ -39,6 +39,21 @@ describe('palette', () => {
       }
     }
     expect(low).toBeLessThan(3.5); // dusk under clouds is the darkest
+  });
+
+  it('keeps sunlit sides and what lies in a shadow readable, with no sun from dusk on or in grey weather', () => {
+    for (const part of PARTS) for (const w of WEATHERS) {
+      const sun = sunOf(part, w);
+      if (!sun) continue;
+      for (const b of [...BLOCKS.map((x) => x.colour), '#4a9fd8', '#b9e58c', '#f4f6fb']) {
+        const top = tint(b, tintOf(part, w));
+        // lowest: the water in a golden-hour shadow, 2.56
+        expect(contrast(tint(top, sun.shadow), INK), `${b} in a shadow at ${part}`).toBeGreaterThanOrEqual(part === 'golden' ? 2.45 : 3);
+        for (const a of sun.sides ? [0, 0.5, 1] : []) expect(contrast(tint(top, sideTint(sun.sides!, a)), INK), `${b} side at ${part}`).toBeGreaterThanOrEqual(2.45);
+      }
+    }
+    expect(PARTS.filter((p) => sunOf(p, 'clear'))).toEqual(['morning', 'day', 'golden']);
+    expect(WEATHERS.filter((w) => sunOf('golden', w))).toEqual([null, 'clear']);
   });
 
   it('turns the day round by the clock: night 20:00 to 6:00, the golden hour before sunset at 19:15, dusk after it', () => {
