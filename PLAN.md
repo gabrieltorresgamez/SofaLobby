@@ -551,6 +551,7 @@ Tools and layout:
 - Right edge: zoom in, zoom out and Undo, stacked.
 - Bottom edge: the Chat button. With the Build tool active, five block slots and a "More" drawer sit next to it, or four slots on screens narrower than 380 pixels.
 - Every button is at least 48 pixels. This layout fits a 390-pixel-wide phone without scrolling, and stays the same on a computer.
+- The menu and the start screen are one column on a phone. From 800 pixels wide, the menu has two columns: the players, the map and the plots on the left, and the weather, sound and actions on the right. The start screen shows the island name and size next to a larger preview. A solo host's menu then fits a 1280 by 800 laptop without scrolling.
 - On phones the default zoom draws a tile about 56 by 28 pixels, so about 7 tiles fit across the screen.
 - The layout works in portrait and landscape and keeps clear of notches. When the on-screen keyboard opens, the player's own character stays visible.
 - A block that hides the player's own character turns see-through. This replaces rotating the view in the first version.

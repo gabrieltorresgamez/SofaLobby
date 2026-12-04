@@ -55,12 +55,14 @@
       </div>
       <form id="create-form" novalidate>
         <h2>Create an island</h2>
-        <label class="field">Island name <input id="island-name" maxlength="24" required autocomplete="off"></label>
-        <p class="error" id="island-error" hidden>Give the island a name.</p>
-        <fieldset>
-          <legend>Size</legend>
-          <div class="choices sizes" id="sizes"></div>
-        </fieldset>
+        <div>
+          <label class="field">Island name <input id="island-name" maxlength="24" required autocomplete="off"></label>
+          <p class="error" id="island-error" hidden>Give the island a name.</p>
+          <fieldset>
+            <legend>Size</legend>
+            <div class="choices sizes" id="sizes"></div>
+          </fieldset>
+        </div>
         <div class="preview">
           <canvas id="preview-map" class="map" role="img" aria-label="The new island from above"></canvas>
           <button type="button" id="reroll">Another island</button>
@@ -127,58 +129,64 @@
 
   <dialog id="menu" aria-labelledby="menu-title">
     <div class="dialog-head"><h2 id="menu-title">Menu</h2><button type="button" class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>
-    <h3>Players</h3>
-    <ul id="player-list" class="rows"></ul>
-    <section aria-labelledby="map-title">
-      <h3 id="map-title">Map</h3>
-      <canvas id="map" class="map" role="img" aria-label="Map of the island, with you and the other players on it"></canvas>
-      <p class="note" id="map-note">Tap the map to walk there, or pick a place.</p>
-      <div class="row" id="walk-to"></div>
-    </section>
-    <fieldset id="room-door" hidden>
-      <legend>Your room's door</legend>
-      <div class="choices sizes" id="door-modes"></div>
-    </fieldset>
-    <div id="host-plots"><h3>Plots</h3><ul id="plot-list" class="rows"></ul></div>
-    <section id="weather" aria-labelledby="weather-title">
-      <h3 id="weather-title">Weather</h3>
-      <p id="weather-now">The island has sunshine of its own.</p>
-      <form id="weather-form" class="host-only">
-        <label for="weather-city">The weather follows this city</label>
-        <p class="note" id="weather-note">Players never see the city, but the weather, and the time of day when it follows the sun there, can hint at where you are. To look it up, this game's server sends the city name to Open-Meteo, and nothing about the players.</p>
-        <div class="row"><input id="weather-city" maxlength="60" autocomplete="off" aria-describedby="weather-note"><button type="submit">Use</button></div>
-        <label class="check" id="sun-row" hidden><input type="checkbox" id="sun-city"> Morning, golden hour and night follow the sun there too, not each player's clock</label>
-        <button type="button" id="weather-off" hidden>Turn the weather off</button>
-      </form>
-      <p class="fine credits" id="weather-credits" hidden><a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com<span class="visually-hidden"> (opens in a new tab)</span></a> · <a href="https://www.geonames.org/" target="_blank" rel="noopener">Location data based on GeoNames<span class="visually-hidden"> (opens in a new tab)</span></a></p>
-    </section>
-    <fieldset id="sound">
-      <legend>Sound</legend>
-      <div class="row">
-        <label class="check"><input type="checkbox" id="sound-effects"> Sound effects</label>
-        <label class="check"><input type="checkbox" id="sound-music"> Music</label>
+    <div class="cols">
+      <div>
+        <h3>Players</h3>
+        <ul id="player-list" class="rows"></ul>
+        <section aria-labelledby="map-title">
+          <h3 id="map-title">Map</h3>
+          <canvas id="map" class="map" role="img" aria-label="Map of the island, with you and the other players on it"></canvas>
+          <p class="note" id="map-note">Tap the map to walk there, or pick a place.</p>
+          <div class="row" id="walk-to"></div>
+        </section>
+        <fieldset id="room-door" hidden>
+          <legend>Your room's door</legend>
+          <div class="choices sizes" id="door-modes"></div>
+        </fieldset>
+        <div id="host-plots"><h3>Plots</h3><ul id="plot-list" class="rows"></ul></div>
       </div>
-    </fieldset>
-    <section aria-labelledby="island-actions">
-      <h3 id="island-actions">The island</h3>
-      <div class="stack">
-        <button type="button" id="save" class="main host-only">Save the island</button>
-        <button type="button" id="copy-link">Copy the island link</button>
-        <button type="button" id="photo">Take a photo</button>
-        <button type="button" id="relink" class="host-only">Replace the island link</button>
-        <button type="button" id="delete-autosave" class="ink host-only">Delete the autosave</button>
+      <div>
+        <section id="weather" aria-labelledby="weather-title">
+          <h3 id="weather-title">Weather</h3>
+          <p id="weather-now">The island has sunshine of its own.</p>
+          <form id="weather-form" class="host-only">
+            <label for="weather-city">The weather follows this city</label>
+            <p class="note" id="weather-note">Players never see the city, but the weather, and the time of day when it follows the sun there, can hint at where you are. To look it up, this game's server sends the city name to Open-Meteo, and nothing about the players.</p>
+            <div class="row"><input id="weather-city" maxlength="60" autocomplete="off" aria-describedby="weather-note"><button type="submit">Use</button></div>
+            <label class="check" id="sun-row" hidden><input type="checkbox" id="sun-city"> Morning, golden hour and night follow the sun there too, not each player's clock</label>
+            <button type="button" id="weather-off" hidden>Turn the weather off</button>
+          </form>
+          <p class="fine credits" id="weather-credits" hidden><a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com<span class="visually-hidden"> (opens in a new tab)</span></a> · <a href="https://www.geonames.org/" target="_blank" rel="noopener">Location data based on GeoNames<span class="visually-hidden"> (opens in a new tab)</span></a></p>
+        </section>
+        <fieldset id="sound">
+          <legend>Sound</legend>
+          <div class="row">
+            <label class="check"><input type="checkbox" id="sound-effects"> Sound effects</label>
+            <label class="check"><input type="checkbox" id="sound-music"> Music</label>
+          </div>
+        </fieldset>
+        <section aria-labelledby="island-actions">
+          <h3 id="island-actions">The island</h3>
+          <div class="stack">
+            <button type="button" id="save" class="main host-only">Save the island</button>
+            <button type="button" id="copy-link">Copy the island link</button>
+            <button type="button" id="photo">Take a photo</button>
+            <button type="button" id="relink" class="host-only">Replace the island link</button>
+            <button type="button" id="delete-autosave" class="ink host-only">Delete the autosave</button>
+          </div>
+        </section>
+        <section aria-labelledby="you-actions">
+          <h3 id="you-actions">You</h3>
+          <div class="stack">
+            <div class="pair">
+              <button type="button" id="menu-char">Edit character</button>
+              <button type="button" id="leave" class="ink">Leave the island</button>
+            </div>
+            <button type="button" id="give-up" class="ink" hidden>Give up your plot</button>
+          </div>
+        </section>
       </div>
-    </section>
-    <section aria-labelledby="you-actions">
-      <h3 id="you-actions">You</h3>
-      <div class="stack">
-        <div class="pair">
-          <button type="button" id="menu-char">Edit character</button>
-          <button type="button" id="leave" class="ink">Leave the island</button>
-        </div>
-        <button type="button" id="give-up" class="ink" hidden>Give up your plot</button>
-      </div>
-    </section>
+    </div>
     <p class="fine"><a href="/privacy/" target="_blank">Privacy notice<span class="visually-hidden"> (opens in a new tab)</span></a></p>
   </dialog>
 

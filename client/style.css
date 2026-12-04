@@ -106,8 +106,9 @@ input:not([type]), input[type="text"], select {
 }
 
 h1, h2, h3 { margin: 0 0 12px; line-height: 1.2; }
-h1 { font-size: 24px; }
-h2 { font-size: 20px; }
+/* a clear step from a section heading (17) to a dialog's title (24), so the title leads */
+h1 { font-size: 28px; }
+h2 { font-size: 24px; }
 h3 { font-size: 17px; }
 .hint { display: block; color: var(--muted); font-size: 14px; font-weight: 400; }
 .error { color: var(--error); margin: -4px 0 12px; font-weight: 600; }
@@ -421,7 +422,7 @@ dialog[open] { transition: opacity 160ms var(--ease); @starting-style { opacity:
 .close { padding: 0; }
 /* menu sections: one heading style, more room above a heading than below it */
 #menu h3, #menu legend { display: block; font-size: 17px; font-weight: 700; margin: 22px 0 8px; padding: 0; }
-#menu > h3:first-of-type { margin-top: 4px; }
+#menu .cols > div:first-child > h3:first-child { margin-top: 4px; }
 #menu fieldset { margin: 22px 0 0; }
 #menu legend { margin-top: 0; } /* a legend ignores its top margin, so its fieldset carries the space */
 #menu .stack { margin-top: 0; }
@@ -438,6 +439,21 @@ dialog[open] { transition: opacity 160ms var(--ease); @starting-style { opacity:
 #requests .done::before { mask-image: var(--icon-check); margin-right: 4px; }
 progress { grid-column: 1 / -1; width: 100%; height: 10px; accent-color: var(--done); }
 #card-motto { color: var(--muted); font-style: italic; overflow-wrap: anywhere; }
+
+/* a wide screen: the menu in two columns, the island and its people beside the settings, so it scrolls little;
+   the start screen puts the size beside a bigger preview. A phone keeps the one column */
+@media (min-width: 800px) {
+  #menu { width: min(960px, calc(100vw - 48px)); padding: 20px 24px; }
+  #menu .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; align-items: start; }
+  #menu .cols > div > :first-child > h3:first-child { margin-top: 4px; }
+  #island-actions + .stack { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+  #island-actions + .stack .main { grid-column: 1 / -1; }
+  #start .panel { width: min(760px, 100%); }
+  #create-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
+  #create-form > h2, #create-form > .main { grid-column: 1 / -1; }
+  #create-form .preview { flex-direction: column; justify-content: center; margin: 0 0 14px; }
+  #create-form .preview .map { flex: none; width: 100%; max-width: none; }
+}
 
 #toast {
   position: fixed;
