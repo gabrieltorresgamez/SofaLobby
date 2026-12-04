@@ -128,7 +128,7 @@ test.describe('every screen state shows its message', () => {
     const path = info.outputPath('full.json');
     await savedFile(page, (save) => {
       save.island.plots.forEach((pl: any, i: number) => (pl.owner = { fp: String(i).repeat(64), name: `Owner${i}`, motto: '' }));
-      save.island.progress = { flowers: 5, paths: 10, trees: 3, garden: 20, lanterns: 5, bridge: 3, pond: 8, home: 1, door: 1, cosy: 2, lights: 3, sofa: 1, dance: 1, visit: 1 };
+      save.island.progress = { flowers: 5, paths: 10, trees: 3, garden: 20, lanterns: 5, bridge: 3, pond: 8, home: 1, door: 1, cosy: 2, lights: 3, sofa: 1, dance: 1, visit: 1, roof: 1, tumble: 3, tidy: 1, fire: 1, 'fire-together': 1 };
     }, path);
     await page.locator('#load-file').setInputFiles(path);
     await expect(page.locator('#hud')).toBeVisible();

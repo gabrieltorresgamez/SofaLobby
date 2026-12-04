@@ -182,3 +182,23 @@ export async function walkNear(page: Page, tx: number, ty: number) {
   await expect.poll(async () => { const m = await me(page); return [m.x, m.y]; }).toEqual(spot);
   await settle(page);
 }
+
+/**
+ * Does to the i-th patch for a home what a player would before making a home there: takes off what stands on it, and builds
+ * it up or digs it down to flat grass level with the rest. New islands leave a little of that work on every patch.
+ */
+export async function tidyPatch(page: Page, patch: number) {
+  await expect.poll(() => page.evaluate((i) => {
+    const h = (window as any).__sofa, is = h.S.island as IslandLite, p = is.plots[i];
+    const work: [number, number][] = h.siteWork(p.x, p.y);
+    const left = new Set(work.map(([x, y]) => `${x},${y}`));
+    const tile = (x: number, y: number) => is.tiles[y * is.w + x];
+    let level = 1;
+    for (let y = p.y; y < p.y + 6; y++) for (let x = p.x; x < p.x + 6; x++) if (!left.has(`${x},${y}`)) level = tile(x, y).b.length;
+    for (const [x, y] of work) {
+      const t = tile(x, y);
+      h.send(t.i || t.b.length > level ? { type: 'remove', x, y } : { type: 'place', x, y, thing: 'grass' });
+    }
+    return work.length;
+  }, patch), { intervals: [300] }).toBe(0);
+}

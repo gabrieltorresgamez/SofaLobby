@@ -1,12 +1,12 @@
 # Sofa Lobby
 
-![A small island by the sea with grassy terraces, a wooden house with windows and a porch roof, trees, a fenced flower garden and the notice board. Two players chat on a red sofa while a third waits under the porch.](client/public/preview.png)
+![An island at dusk: a wooden house with lit windows and a red roof by the sea. One player jumps off the roof, lands dizzy and climbs back up the ladder, while two others sit on a sofa in the garden and two round a campfire on the beach.](docs/preview.gif)
 
 A small blocky island that 2–10 friends build together in the browser. One person creates the island and shares its link. The others join from any device. The full plan is in [PLAN.md](PLAN.md).
 
 There is no database. The server keeps each running island in memory only. The host keeps the island as a save file, and the host's browser also keeps an autosave.
 
-Islands come in four sizes, from small to huge, as one island or several, with hills, rivers and little islands to reach by bridge. On the island, players build with blocks, water and furniture, swim in shallow water, sit together, chat in speech bubbles and keep a pet that makes small wishes. A plot owner has a room behind their door. Gates, switches, teleporters and one-way tiles let players make little games. Villagers visit with a wish for the island and thank everyone with rare golden items, which players trade. Night follows each player's own clock. The host can let the weather follow a real city, and everyone can turn the view and switch sound and music on or off.
+Islands come in four sizes, from small to huge, as one island or several, with hills, rivers and little islands to reach by bridge. On the island, players build with blocks, water and furniture, walk on the roofs they build and climb up by ladder (a fall off one only makes them dizzy), tidy a patch of land to make their home, swim in shallow water, sit together on sofas, on the ground, at a ledge, round a campfire or by the water, chat in speech bubbles and keep a pet that makes small wishes. A plot owner has a room behind their door. Gates, switches, teleporters and one-way tiles let players make little games. Villagers visit with a wish for the island and thank everyone with rare golden items, which players trade. The day goes round from morning through the golden hour and dusk to night by each player's own clock. The host can let the weather follow a real city, and the time of day follow the sun there. While it snows, a light dusting of snow lies on the land. Everyone can turn the view and switch sound and music on or off.
 
 ## Run it
 
@@ -44,7 +44,7 @@ All settings are environment variables. Every one is optional.
 
 The server log holds events only: start, island created, island dropped, rejected messages and failed weather lookups. It never holds names, mottos, chat, cities or addresses.
 
-Weather is off unless the host turns it on in the menu. Then the server, and never a browser, asks [Open-Meteo](https://open-meteo.com/) about the host's city: once to find it, then for the current weather every 15 minutes while someone plays. The free Open-Meteo API is for non-commercial use, with credit to "Weather data by Open-Meteo.com" and "Location data based on GeoNames". The menu shows both credits. The container needs outbound HTTPS for this. Without it, the weather just stays off.
+Weather is off unless the host turns it on in the menu. Then the server, and never a browser, asks [Open-Meteo](https://open-meteo.com/) about the host's city: once to find it, then for the current weather, with the sunrise and sunset there, every 15 minutes while someone plays. The free Open-Meteo API is for non-commercial use, with credit to "Weather data by Open-Meteo.com" and "Location data based on GeoNames". The menu shows both credits. The container needs outbound HTTPS for this. Without it, the weather just stays off.
 
 ## Pangolin
 
@@ -75,7 +75,7 @@ npm run test:all   # typecheck, unit and browser tests
 
 To run the browser tests against the Docker image instead of local Node, build the image as `sofa-lobby:test` and set `E2E_DOCKER=1`.
 
-The picture at the top, which is also the link preview, comes from `node scripts/preview.mjs` while the game runs on port 8080. Run it again when the look changes.
+The link preview, `client/public/preview.png`, comes from `node scripts/preview.mjs` while the game runs on port 8080. With `--gif` it also makes the loop at the top, `docs/preview.gif`, which needs ffmpeg. Run it again when the look changes. Link previews stay a still picture, because most chat apps show no animation there.
 
 Layout:
 
@@ -83,7 +83,7 @@ Layout:
 - `server/`: the game server: running islands and every server check
 - `client/`: the game page: canvas drawing, screens and input
 - `tests/unit/`, `tests/e2e/`: the tests
-- `scripts/preview.mjs`: renders the preview picture
+- `scripts/preview.mjs`: renders the link preview picture and the README's loop
 
 Content is data. To add a block, item, hat, request, pet, pet wish, villager or villager wish, add one entry to its list in `shared/content.ts`. Saves store blocks and items by name, so old saves still load after you add new ones.
 

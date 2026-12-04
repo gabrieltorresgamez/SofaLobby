@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { createIsland, island, nearTile, pickThing, player, say, settle, tapTile, tileAt, walkNear, walkTo } from './helpers.ts';
+import { createIsland, island, nearTile, pickThing, player, say, settle, tapTile, tidyPatch, tileAt, walkNear, walkTo } from './helpers.ts';
 
 test.describe('step 5: requests, the pet and welcome hints', () => {
   test('a scripted session finishes a request, gets its reward and adopts the pet', async ({ browser }) => {
@@ -19,7 +19,8 @@ test.describe('step 5: requests, the pet and welcome hints', () => {
     await expect(dialog).not.toContainText('Plant 3 trees on shared land'); // it comes after the flowers and the paths
     await expect(dialog).not.toContainText('Two players sit on a sofa together'); // only with two players
     await expect(dialog).toContainText('More requests show up as you finish these.');
-    await expect(dialog.locator('li')).toHaveCount(3);
+    await expect(dialog).toContainText('Climb onto a roof');
+    await expect(dialog.locator('li')).toHaveCount(4); // the first of each strand: flowers, bridge, tidy and roof
     await page.keyboard.press('Escape');
 
     // the flowers and the paths come first: lay them over the socket, away from the flat patches for homes
@@ -51,9 +52,13 @@ test.describe('step 5: requests, the pet and welcome hints', () => {
     expect(await page.evaluate(() => (window as any).__sofa.R.motions)).toContain('request-burst');
     await page.getByRole('button', { name: 'Walk', exact: true }).click();
 
-    // make a home on flat, empty grass, then adopt at the board
+    // a patch for a home needs a little work first: the game says how much and marks the tiles, and offers the home when it is done.
+    // Then adopt at the board
     const plot = (await island(page)).plots[4];
     await walkNear(page, plot.x + 2, plot.y + 2);
+    await expect(page.locator('#prompt-text')).toHaveText(/^A home could go here\. First make the (marked tile|\d marked tiles) flat, empty grass, level with the rest\.$/);
+    await expect(page.getByRole('button', { name: 'Make your home here' })).toBeHidden();
+    await tidyPatch(page, 4);
     await page.getByRole('button', { name: 'Make your home here' }).click();
     const mine = async () => (await island(page)).plots.find((q) => q.owner?.name === 'Rosa');
     await expect.poll(async () => !!(await mine())).toBe(true);

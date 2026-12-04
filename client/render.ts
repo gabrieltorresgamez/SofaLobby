@@ -4,8 +4,10 @@
 // with the columns in front of them drawn again so blocks still hide what stands behind them.
 
 import { AIR, block, COLOURS, item, LIMITS, PET_COLOURS, SKIN_TONES, WATER as WATER_THING, WISHES } from '../shared/content.ts';
-import { at, findPath, height, isWater, laid, plotAt, run, shallow, walkable, wallLine, type Island, type Pet, type Plot, type Tile } from '../shared/island.ts';
-import { INK, night as nightTint, NIGHT_SIDES, PANEL, shade } from '../shared/palette.ts';
+import {
+  at, findPath, ground, height, isWater, laid, plotAt, roomAbove, run, shallow, stepKind, walkable, wallLine, type Island, type Pet, type Plot, type Tile,
+} from '../shared/island.ts';
+import { INK, NIGHT_SIDES, PANEL, shade, tint, tintOf, type Part, type Tint } from '../shared/palette.ts';
 import type { PlayerView } from '../shared/protocol.ts';
 
 export type XY = [number, number];
@@ -51,11 +53,23 @@ function retarget(tw: Tween, to: number, now: number, dur: number) {
 
 export interface Bubble { text: string; mode: string; t0: number; until: number; off: Tween; lines?: string[] }
 
+/**
+ * A step of a walk: the tile and the level stood at after it. how: up or down a ladder; a fall (a jump down, or the floor
+ * gone from under them); a teleporter's jump, which is not walked. ms: how long it takes; air: how much of that is in the
+ * air, before landing and getting up again.
+ */
+export type Step = [number, number, number] & { how?: 'ladder' | 'fall' | 'jump'; ms?: number; air?: number; heard?: boolean };
+
 export interface RP {
   v: PlayerView;
   fx: number; fy: number; fz: number; hop: number;
-  path: XY[];
-  from: [number, number, number];
+  path: Step[];
+  from: [number, number, number]; // where the step under way started: the tile, and the feet's height there
+  lvl: number; // the level stood at there
+  climbing: boolean; // on a ladder, going up or down
+  fallK: number; // how far through a fall's time in the air, 0 to 1; -1 when not falling
+  land: { t0: number; h: number } | null; // the last landing from a fall: when, and from how many levels
+  hatLift: number; // how far a hat flies off its head in a fall
   stepT0: number;
   facing: 1 | -1;
   bubbles: Bubble[];
@@ -65,7 +79,7 @@ export interface RP {
   leaveT0: number | null;
   label: Tween;
   lift: Tween; // bubble stacks move up to stay clear of other players' bubbles
-  pet: { x: number; y: number; tx: number; ty: number; hopT0: number; swims: boolean } | null;
+  pet: { x: number; y: number; tx: number; ty: number; hopT0: number; swims: boolean; sit?: boolean } | null;
   hidden: Tween;
   seat: Tween; // 0 standing, 1 sitting: a short settle down onto a seat and back up
   splashT0: number; // when the character last stepped into the water
@@ -86,34 +100,48 @@ export interface Scene {
   now: number;
   reduced: boolean;
   ring?: { x: number; y: number; bad: boolean; z?: number; air?: boolean } | null; // z: its height; air: a box in the air
-  crossed?: { x: number; y: number; until: number } | null;
+  crossed?: { x: number; y: number; z?: number; until: number } | null;
   anims: Anim[];
   claim?: { plot: number; t0: number } | null;
   site?: { x: number; y: number } | null; // where I could make a home
+  foot?: XY; // the way a bed runs from its head to its foot in this view: the island's +y, turned as the view is
+  siteIn?: number; // 0 to 1: it fades in over 150 ms when it appears
+  todo?: { at: { x: number; y: number }; work: XY[] } | null; // a patch that nearly could be a home, and its tiles left to do
   gift?: { t0: number } | null; // a rare item came to me
   freed?: { x: number; y: number; t0: number } | null; // a plot that was just given up or freed
   burst?: { t0: number } | null;
   hearts?: { id: string; t0: number } | null;
   joinT0: number;
   pets: Map<string, Pet>; // owners' fingerprints, and their pets
-  night?: boolean; // the viewer's own evening: terrain and buildings tinted, windows and lanterns lit
+  part?: Part; // the part of the day: terrain and buildings tinted for it; from dusk, windows, lanterns and fires lit
   weather?: string | null; // clouds, fog and storms dim the land; rain and snow fall over it
   rot?: number; // quarter turns of the view: the grid comes already turned, but arrows point the island's way
 }
 
-/** What keeps its day colours at night, so it stands out: flowers, lanterns, game parts and rare items. */
-const DAY_SHAPES = new Set(['flower', 'lantern', 'gate', 'switch', 'pad', 'arrow']);
+/** What keeps its day colours at every time of day, so it stands out: flowers, lanterns, fires, game parts and rare items. */
+/** Lying snow: a thin white cushion on what is open to the sky. Tinted at night like the land under it. */
+const SNOW = '#f4f6fb';
+/** Things too small, too warm or too lit for snow to settle on. */
+const NO_SNOW = new Set(['flower', 'lantern', 'campfire', 'reeds', 'ladder', 'pad', 'arrow', 'switch', 'door']);
+const DAY_SHAPES = new Set(['flower', 'lantern', 'gate', 'switch', 'pad', 'arrow', 'campfire']);
 
 const zAt = (is: Island, x: number, y: number) => {
   const t = at(is, x, y);
   if (!t) return 0;
   if (isBridge(t)) return bridgeTop(is, x, y);
-  return isWater(t) ? Z_SURFACE : height(t) + (t.i && item(t.i)?.seat ? SEAT_Z : 0);
+  return isWater(t) ? Z_SURFACE : height(t) + seatZ(t.i);
 };
+/** How high a seat is: a sofa's cushion, or a bench's planks a little higher. */
+const seatZ = (i?: string) => (!i || !item(i)?.seat ? 0 : item(i)!.shape === 'bench' ? 0.4 : item(i)!.shape === 'bed' ? 0.38 : SEAT_Z);
 const SINK = 0.55; // a swimmer's feet are this far under the surface: head and shoulders show
 const swimming = (is: Island, x: number, y: number) => { const t = at(is, x, y); return !!t && isWater(t) && !isBridge(t); };
 /** Where a character's feet are on a tile: on the ground, on a seat, or under the water's surface. */
-const feetZ = (is: Island, x: number, y: number) => (swimming(is, x, y) ? Z_SURFACE - SINK : zAt(is, x, y));
+// z: the level stood at, which is up on a roof when it is not the tile's ground
+const feetZ = (is: Island, x: number, y: number, z?: number) => {
+  const t = at(is, x, y);
+  if (t && z !== undefined && !isWater(t) && z !== height(t)) return z;
+  return swimming(is, x, y) ? Z_SURFACE - SINK : zAt(is, x, y);
+};
 const SIT_DROP = 0.4; // how much lower the head is when sitting
 /** A plot's ground level, which a home can have up on a hill: the lowest along its edge, where walls are least likely. */
 function plotZ(is: Island, p: { x: number; y: number }) {
@@ -128,73 +156,135 @@ function plotZ(is: Island, p: { x: number; y: number }) {
 }
 
 export function newRP(v: PlayerView, is: Island, now: number, joining: boolean): RP {
-  const z = feetZ(is, v.x, v.y);
+  const z = feetZ(is, v.x, v.y, v.z);
   const s = v.sit ? 1 : 0;
   return {
-    v, fx: v.x, fy: v.y, fz: z, hop: 0, path: [], from: [v.x, v.y, z], stepT0: now, facing: -1, bubbles: [], typing: false,
+    v, fx: v.x, fy: v.y, fz: z, hop: 0, path: [], from: [v.x, v.y, z], lvl: v.z, climbing: false, fallK: -1, land: null, hatLift: 0, stepT0: now, facing: -1, bubbles: [], typing: false,
     act: null, joinT0: joining ? now : -1e9, leaveT0: null, label: { from: 0, to: 0, t0: 0, dur: 1 }, lift: { from: 0, to: 0, t0: 0, dur: 1 },
     pet: null, hidden: { from: 0, to: 0, t0: 0, dur: 1 }, seat: { from: s, to: s, t0: 0, dur: 1 }, splashT0: -1e9,
   };
 }
 
-/** Queue the walk to (x, y); each browser works the path out itself, so only the destination travels. */
-export function walkTo(rp: RP, is: Island, x: number, y: number, sit: boolean, now: number, jump = false) {
-  const last = rp.path.length ? rp.path[rp.path.length - 1] : [rp.from[0], rp.from[1]] as XY;
+const FALL_UP = 2; // a fall starts with a little hop up and off the edge, at this speed in levels per fall
+const GET_UP_MS = 450; // after a fall: a squash on landing, and a moment to get up before walking on
+const CLIMB_MS = 150; // a level up or down a ladder
+
+/** Queue the walk to (x, y) at level z; each browser works the path out itself, so only the destination travels. */
+// how: a teleporter's jump, or a fall the server says happened: one step, not walked
+export function walkTo(rp: RP, is: Island, x: number, y: number, z: number, sit: boolean, now: number, how?: 'jump' | 'fall') {
+  const last = rp.path.length ? rp.path[rp.path.length - 1] : [rp.from[0], rp.from[1], rp.lvl];
   if (!rp.path.length) rp.stepT0 = now;
-  // a teleporter's jump is one step that is not walked: the character appears on the next teleporter
-  const path = jump ? [Object.assign([x, y] as XY, { jump: true })] : findPath(is, last, [x, y], { seat: sit }) ?? [[x, y] as XY];
+  const path: Step[] = how ? [Object.assign([x, y, z] as Step, { how })] : findPath(is, last, [x, y, z], { seat: sit }) ?? [[x, y, z]];
+  let [px, py, pz] = last;
+  for (const s of path) {
+    const a = at(is, px, py), b = at(is, s[0], s[1]);
+    const kind = s.how ?? (a && b ? stepKind(a, pz, b, s[2]) : null);
+    if (kind === 'ladder' || kind === 'fall') s.how = kind;
+    const h = feetZ(is, px, py, pz) - feetZ(is, s[0], s[1], s[2]);
+    // a fall takes longer the higher it is, as it would: about as the square root of the height
+    if (s.how === 'fall') [s.air, s.ms] = [160 + 130 * Math.sqrt(Math.max(1, h)), 160 + 130 * Math.sqrt(Math.max(1, h)) + GET_UP_MS];
+    else s.ms = s.how === 'ladder' ? STEP_MS + CLIMB_MS * Math.abs(s[2] - pz) : STEP_MS;
+    [px, py, pz] = s;
+  }
   rp.path.push(...path);
   if (rp.act?.kind === 'dance') rp.act = null;
 }
 
-/** Moves a character along its path: a plain two-frame hop per tile, 120 ms per tile, no easing. */
-export function advance(rp: RP, is: Island, now: number, reduced: boolean) {
-  while (rp.path.length && now - rp.stepT0 >= STEP_MS) {
+/**
+ * Moves a character along its path: a plain two-frame hop per tile, 120 ms per tile, no easing; up or down a ladder a
+ * level at a time, on the ladder's tile; and a fall with a little hop off the edge, faster and faster down, then a squash
+ * on landing. Returns true when a fall has just begun, for its sound.
+ */
+export function advance(rp: RP, is: Island, now: number, reduced: boolean): boolean {
+  while (rp.path.length && now - rp.stepT0 >= rp.path[0].ms!) {
     const step = rp.path.shift()!;
-    const [x, y] = step;
-    const prev = rp.from;
-    rp.from = [x, y, feetZ(is, x, y)];
-    if (swimming(is, x, y) && !swimming(is, prev[0], prev[1])) rp.splashT0 = rp.stepT0;
-    rp.stepT0 += STEP_MS;
-    // a pet follows a tile behind; one that does not swim waits on the shore for its owner
-    if (rp.pet && (rp.pet.swims || !swimming(is, prev[0], prev[1]))) Object.assign(rp.pet, { tx: prev[0], ty: prev[1] });
-    if (rp.pet && (step as { jump?: boolean }).jump) {
+    const [x, y, z] = step;
+    const prev = rp.from, prevLvl = rp.lvl;
+    rp.from = [x, y, feetZ(is, x, y, z)];
+    rp.lvl = z;
+    if (swimming(is, x, y) && !swimming(is, prev[0], prev[1])) rp.splashT0 = rp.stepT0 + (step.air ?? 0);
+    rp.stepT0 += step.ms!;
+    // a pet follows a tile behind, on the ground; one that does not swim waits on the shore, and none climb
+    const pt = at(is, prev[0], prev[1]);
+    if (rp.pet && pt && prevLvl === ground(pt) && (rp.pet.swims || !swimming(is, prev[0], prev[1]))) Object.assign(rp.pet, { tx: prev[0], ty: prev[1] });
+    if (rp.pet && step.how === 'jump') {
       const [bx, by] = besideTile(is, x, y);
       Object.assign(rp.pet, { x: bx, y: by, tx: bx, ty: by }); // the pet goes along
     }
   }
+  rp.climbing = false;
+  rp.fallK = -1;
+  let fell = false;
   if (!rp.path.length) {
     rp.stepT0 = now;
     [rp.fx, rp.fy, rp.fz] = rp.from;
     rp.hop = 0;
   } else {
-    const [nx, ny] = rp.path[0];
-    const k = reduced || (rp.path[0] as { jump?: boolean }).jump ? 0 : (now - rp.stepT0) / STEP_MS;
-    const nz = feetZ(is, nx, ny);
-    rp.fx = rp.from[0] + (nx - rp.from[0]) * k;
-    rp.fy = rp.from[1] + (ny - rp.from[1]) * k;
-    rp.fz = rp.from[2] + (nz - rp.from[2]) * k;
-    rp.hop = !reduced && k < 0.5 ? 1 : 0;
-    rp.facing = nx > rp.from[0] || ny < rp.from[1] ? 1 : -1;
+    const step = rp.path[0];
+    const [nx, ny, nl] = step;
+    const nz = feetZ(is, nx, ny, nl);
+    const t = now - rp.stepT0;
+    const [x0, y0, z0] = rp.from;
+    const lerp = (k: number) => {
+      rp.fx = x0 + (nx - x0) * k;
+      rp.fy = y0 + (ny - y0) * k;
+    };
+    rp.hop = 0;
+    if (nx !== x0 || ny !== y0) rp.facing = nx > x0 || ny < y0 ? 1 : -1;
+    if (step.how === 'fall') {
+      if (!step.heard) {
+        fell = step.heard = true;
+        // when it lands, for the squash, the dust and the stars; with reduced motion it is there at once, and the stars stand still
+        rp.land = { t0: rp.stepT0 + (reduced ? 0 : step.air!), h: z0 - nz };
+      }
+      // in the air: off the edge in the first part, and down along a parabola; reduced motion: there at once
+      const k = reduced ? 1 : clamp01(t / step.air!);
+      const h = z0 - nz;
+      lerp(reduced ? 1 : easeOut(Math.min(1, k / 0.4)));
+      rp.fz = z0 + FALL_UP * k - (FALL_UP + h) * k * k;
+      if (k < 1) rp.fallK = k;
+      rp.hatLift = reduced ? 0 : Math.max(rp.hatLift, 0.5 * k);
+    } else if (step.how === 'ladder') {
+      // the climbing is done on the ladder's tile: up it and then across onto the floor, or across and then down it
+      const k = reduced ? 1 : clamp01(t / step.ms!);
+      const up = nz > z0, v = Math.abs(nl - rp.lvl) / (Math.abs(nl - rp.lvl) + 1); // the part of the time spent climbing
+      if (up ? k < v : k >= 1 - v) {
+        rp.climbing = !reduced;
+        lerp(up ? 0 : 1);
+        rp.fz = up ? z0 + (nz - z0) * (k / v) : z0 + (nz - z0) * ((k - (1 - v)) / v);
+      } else {
+        lerp(up ? (k - v) / (1 - v) : k / (1 - v));
+        rp.fz = up ? nz : z0;
+      }
+    } else {
+      const k = reduced || step.how === 'jump' ? 0 : t / STEP_MS;
+      lerp(k);
+      rp.fz = z0 + (nz - z0) * k;
+      rp.hop = !reduced && k < 0.5 ? 1 : 0;
+    }
   }
+  // a hat that flew off in a fall comes back down onto its head a moment after landing
+  if (rp.fallK < 0 && rp.hatLift > 0) rp.hatLift = rp.land && now - rp.land.t0 < 120 ? rp.hatLift : Math.max(0, rp.hatLift - 0.04);
   if (rp.pet) {
     const p = rp.pet;
-    if (!p.swims && Math.abs(p.tx - p.x) + Math.abs(p.ty - p.y) > 2) {
-      // its owner came out of the water further along: it hops over to them rather than wade across
+    if (Math.abs(p.tx - p.x) + Math.abs(p.ty - p.y) > 2) {
+      // its owner came out of the water, or down from a roof, further along: it hops over to them rather than wade across
       Object.assign(p, { x: p.tx, y: p.ty, hopT0: now });
-      return;
+      return fell;
     }
     const step = Math.min(1, 16 / STEP_MS);
     p.x += Math.sign(p.tx - p.x) * Math.min(Math.abs(p.tx - p.x), step);
     p.y += Math.sign(p.ty - p.y) * Math.min(Math.abs(p.ty - p.y), step);
   }
+  return fell;
 }
 
 /** Puts a character straight on its tile with no walk: after changing rooms, or while out of sight. */
 export function snapRP(rp: RP, g: Island) {
-  const { x, y } = rp.v;
+  const { x, y, z } = rp.v;
   rp.path = [];
-  rp.from = [x, y, feetZ(g, x, y)];
+  rp.from = [x, y, feetZ(g, x, y, z)];
+  rp.lvl = z;
   [rp.fx, rp.fy, rp.fz] = rp.from;
   rp.hop = 0;
   if (rp.pet) {
@@ -214,6 +304,10 @@ export class Renderer {
   ctx: CanvasRenderingContext2D;
   cache = document.createElement('canvas');
   cctx: CanvasRenderingContext2D;
+  // the next terrain picture, drawn behind the one on show a few milliseconds a frame, then swapped in (see draw)
+  back = document.createElement('canvas');
+  bctx: CanvasRenderingContext2D;
+  job: { it: Generator<void>; cam: { x: number; y: number; tw: number }; key: string } | null = null;
   tw = 56;
   dpr = 1;
   W = 0;
@@ -225,7 +319,11 @@ export class Renderer {
   stepKey = '';
   motions: string[] = []; // which motions ran, so tests can see reduced motion at work
   terrainDraws = 0;
-  night = false;
+  night = false; // dusk or night: windows, lanterns and fires are lit
+  tintNow: Tint | null = null; // the time of day's tint (with the weather's touch), or none by plain day
+  light = ''; // the part of the day and the weather the picture was drawn for
+  snow = false; // it is snowing where the island is: snow lies on it
+  foot: XY = [0, 1]; // the way beds run in this view, from the scene
   // what the current draw call projects with
   ox = 0;
   oy = 0;
@@ -236,6 +334,7 @@ export class Renderer {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d')!;
     this.cctx = this.cache.getContext('2d')!;
+    this.bctx = this.back.getContext('2d')!;
   }
 
   get th() { return this.tw / 2; }
@@ -249,8 +348,11 @@ export class Renderer {
     this.H = this.canvas.clientHeight;
     this.canvas.width = Math.round(this.W * this.dpr);
     this.canvas.height = Math.round(this.H * this.dpr);
-    this.cache.width = Math.round((this.W + 2 * this.M) * this.dpr);
-    this.cache.height = Math.round((this.H + 2 * this.M) * this.dpr);
+    for (const c of [this.cache, this.back]) {
+      c.width = Math.round((this.W + 2 * this.M) * this.dpr);
+      c.height = Math.round((this.H + 2 * this.M) * this.dpr);
+    }
+    this.job = null;
     this.dirty = true;
   }
 
@@ -324,25 +426,37 @@ export class Renderer {
 
   draw(sc: Scene) {
     const { ctx, dpr } = this;
-    const night = !!sc.night && !sc.inside;
-    if (night !== this.night) {
-      this.night = night;
-      this.dirty = true; // colours switch at once: they never animate
+    this.foot = sc.foot ?? [0, 1];
+    const part = sc.inside ? 'day' : sc.part ?? 'day', weather = sc.inside ? null : sc.weather ?? null;
+    const snow = weather === 'snow', light = `${part} ${weather}`;
+    if (light !== this.light || snow !== this.snow) {
+      this.light = light;
+      this.night = part === 'dusk' || part === 'night';
+      const t = tintOf(part, weather);
+      this.tintNow = t.every((v, i) => v === [1, 1, 1, 0][i]) ? null : t;
+      this.snow = snow;
+      this.dirty = true; // colours and snow switch at once: they never animate
     }
     const anyRipple = sc.now - sc.joinT0 < 500;
     const key = sc.reduced || this.tw < 24 ? '' : String(Math.floor(sc.now / TICK));
     const dxs = (this.cam.x - this.cam.y - (this.cacheCam.x - this.cacheCam.y)) * this.tw / 2;
     const dys = (this.cam.x + this.cam.y - (this.cacheCam.x + this.cacheCam.y)) * this.tw / 4;
-    if (this.dirty || key !== this.stepKey || anyRipple || this.cacheCam.tw !== this.tw
-      || Math.abs(dxs) > this.M * 0.8 || Math.abs(dys) > this.M * 0.8 || Number.isNaN(dxs)) {
+    const far = (k: number) => Math.abs(dxs) > this.M * k || Math.abs(dys) > this.M * k;
+    if (this.dirty || anyRipple || this.cacheCam.tw !== this.tw || Number.isNaN(dxs) || far(0.95)) {
+      // a tile changed, the zoom changed, or the view is about to run off the picture: drawn again at once
       this.stepKey = key;
       this.drawTerrain(sc);
+    } else {
+      // the waves and trees step, or the view moved on: the next picture is drawn behind this one, 4 ms a frame, so that
+      // drawing it all at once (50 ms on a medium island, more on a huge one) never holds up a frame
+      if (!this.job && (key !== this.stepKey || far(0.4))) this.job = { it: this.paint(sc, this.bctx, this.cam), cam: { ...this.cam, tw: this.tw }, key };
+      if (this.job) this.pump(4);
     }
     const ox = (this.cam.x - this.cam.y - (this.cacheCam.x - this.cacheCam.y)) * this.tw / 2;
     const oy = (this.cam.x + this.cam.y - (this.cacheCam.x + this.cacheCam.y)) * this.tw / 4;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.fillStyle = sc.inside ? INK : this.night ? nightTint(WATER) : WATER;
+    ctx.fillStyle = sc.inside ? INK : this.tint(WATER);
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
     // going through a door fades the new place in over 200 ms, with or without reduced motion
     const fade = Math.min(sc.reduced && anyRipple ? clamp01((sc.now - sc.joinT0) / 200) : 1, clamp01((sc.now - (sc.enterT0 ?? -1e9)) / 200));
@@ -360,19 +474,44 @@ export class Renderer {
     this.drawMoving(sc);
   }
 
+  /** The terrain picture, at once: after a change, a zoom, or when the view runs off the old one. */
   drawTerrain(sc: Scene) {
-    const { cctx: c, dpr } = this;
-    const is = sc.island;
-    this.terrainDraws++;
+    this.job = null;
     this.cacheCam = { x: this.cam.x, y: this.cam.y, tw: this.tw };
     this.dirty = false;
+    const it = this.paint(sc, this.cctx, this.cam);
+    while (!it.next().done) continue;
+  }
+
+  /** Carries on drawing the next terrain picture for up to `ms`, and puts it on show when it is done. */
+  pump(ms: number) {
+    const job = this.job!;
+    const t0 = performance.now();
+    while (performance.now() - t0 < ms) {
+      if (!job.it.next().done) continue;
+      [this.cache, this.back, this.cctx, this.bctx] = [this.back, this.cache, this.bctx, this.cctx];
+      this.cacheCam = job.cam;
+      this.stepKey = job.key;
+      this.job = null;
+      return;
+    }
+  }
+
+  /**
+   * Draws the terrain picture into c, centred on cam, a diagonal row of tiles at a time: it stops after each, so it can be
+   * drawn in slices over several frames. The scene it was started with is the one it draws.
+   */
+  *paint(sc: Scene, c: CanvasRenderingContext2D, cam: { x: number; y: number }): Generator<void> {
+    const { dpr } = this;
+    const is = sc.island;
+    this.terrainDraws++;
+    // other drawing moves the projection between slices: each slice puts this picture's back
+    const view = { ox: this.W / 2 + this.M, oy: this.H / 2 + this.M, camX: cam.x, camY: cam.y };
+    const use = () => Object.assign(this, view);
+    use();
     c.setTransform(1, 0, 0, 1, 0, 0);
-    c.clearRect(0, 0, this.cache.width, this.cache.height);
+    c.clearRect(0, 0, c.canvas.width, c.canvas.height);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.ox = this.W / 2 + this.M;
-    this.oy = this.H / 2 + this.M;
-    this.camX = this.cam.x;
-    this.camY = this.cam.y;
     const Wc = this.W + 2 * this.M;
     const Hc = this.H + 2 * this.M;
     const ripple = sc.now - sc.joinT0 < 500 && !sc.reduced && !sc.inside;
@@ -388,6 +527,8 @@ export class Renderer {
           const x = (sum + dif) / 2, y = (sum - dif) / 2;
           if (x < 0 || y < 0 || x >= is.w || y >= is.w) this.pattern(c, 'waves', x, y, Z_SURFACE, sc);
         }
+        yield;
+        use();
       }
     }
     for (let s = 0; s <= 2 * is.w - 2; s++) {
@@ -402,6 +543,8 @@ export class Renderer {
         }
         this.column(c, sc, x, y, { lift, skip: sc.anims.find((a) => a.x === x && a.y === y && a.kind === 'place') });
       }
+      yield;
+      use();
     }
     for (let i = 0; i < is.plots.length; i++) {
       if (!is.plots[i].owner || (sc.claim?.plot === i && sc.now - sc.claim.t0 < 600)) continue;
@@ -451,6 +594,29 @@ export class Renderer {
     c.restore();
   }
 
+  /** A speaker block's cones on its two visible sides: a big one low, a small one high. Only for the look. */
+  speaker(c: CanvasRenderingContext2D, x: number, y: number, z: number) {
+    const sides = [(u: number, v: number) => this.P(x + u, y + 0.5, z + v), (u: number, v: number) => this.P(x + 0.5, y - u, z + v)];
+    c.strokeStyle = INK;
+    c.lineWidth = Math.max(1, this.lw * 0.7);
+    for (const at of sides) {
+      const ring = (v: number, r: number, fill: string) => {
+        c.beginPath();
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2, [sx, sy] = at(Math.cos(a) * r, v + Math.sin(a) * r);
+          if (k) c.lineTo(sx, sy); else c.moveTo(sx, sy);
+        }
+        c.closePath();
+        c.fillStyle = fill;
+        c.fill();
+        c.stroke();
+      };
+      ring(0.38, 0.26, '#3d3a47');
+      if (this.tw >= 24) ring(0.38, 0.09, '#aca7bb'); // the dust cap, where it can be seen
+      ring(0.8, 0.08, '#3d3a47');
+    }
+  }
+
   /** A window block's glass on its two visible sides: water blue by day, lit in flower yellow at night. */
   windows(c: CanvasRenderingContext2D, x: number, y: number, z: number) {
     const sides = [(u: number, v: number) => this.P(x + u, y + 0.5, z + v), (u: number, v: number) => this.P(x + 0.5, y - u, z + v)];
@@ -482,7 +648,7 @@ export class Renderer {
     const lift = o.lift ?? 0;
     if (o.alpha !== undefined) c.globalAlpha = o.alpha;
     if (!o.from && (isWater(t) || isBridge(t))) {
-      this.face(c, [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]], Z_SURFACE + lift, this.night ? nightTint(WATER) : WATER, false);
+      this.face(c, [[x - 0.5, y - 0.5], [x + 0.5, y - 0.5], [x + 0.5, y + 0.5], [x - 0.5, y + 0.5]], Z_SURFACE + lift, this.tint(WATER), false);
       if (this.tw >= 24) this.pattern(c, 'waves', x, y, Z_SURFACE + lift, sc);
     }
     if (isBridge(t)) {
@@ -509,10 +675,13 @@ export class Renderer {
         const colour = topBlock && inPlot && b[i] === 'grass' ? PLOT_GROUND : def?.colour ?? '#ff00ff';
         const face = under ? inlay : def;
         const z0 = (i === 0 ? Z_WATER : i) + lift;
-        this.box(c, x, y, z0, 1, 1, i + 1 + lift - z0, colour, { outline: this.outlines, topColour: topBlock ? (under ? inlay!.colour : colour) : undefined, night: this.night });
+        this.box(c, x, y, z0, 1, 1, i + 1 + lift - z0, colour, { outline: this.outlines, topColour: topBlock ? (under ? inlay!.colour : colour) : undefined, tint: true });
         if (b[i] === 'window') this.windows(c, x, y, i + lift);
+        if (b[i] === 'speaker') this.speaker(c, x, y, i + lift);
         if (topBlock && face?.pattern && this.tw >= 24) this.pattern(c, face.pattern, x, y, i + 1 + lift, sc);
       }
+      // snow lies on the top of the column only: nothing under an overhang gets any
+      if (this.snow && !o.from && b.length && item(t.i ?? '')?.shape !== 'campfire') this.snowCap(c, x, y, (inlay && b.length === n ? n - 1 : b.length) + lift, 1);
       if (!o.from && t.i && !(o.skip && o.skip.thing === t.i)) this.item(c, sc, t.i, x, y, (inlay ? n - 1 : n) + lift);
     }
     c.globalAlpha = 1;
@@ -523,10 +692,11 @@ export class Renderer {
     const def = block('bridge')!;
     const top = bridgeTop(sc.island, x, y) + lift, deck = 0.16;
     for (const [dx, dy] of [[-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38]]) {
-      this.box(c, x + dx, y + dy, Z_SURFACE + lift, 0.1, 0.1, top - deck - Z_SURFACE - lift, def.colour, { outline: this.outlines, night: this.night });
+      this.box(c, x + dx, y + dy, Z_SURFACE + lift, 0.1, 0.1, top - deck - Z_SURFACE - lift, def.colour, { outline: this.outlines, tint: true });
     }
-    this.box(c, x, y, top - deck, 1, 1, deck, def.colour, { outline: this.outlines, night: this.night });
+    this.box(c, x, y, top - deck, 1, 1, deck, def.colour, { outline: this.outlines, tint: true });
     if (this.tw >= 24) this.pattern(c, 'planks', x, y, top, sc);
+    if (this.snow) this.snowCap(c, x, y, top, 1);
   }
 
   face(c: CanvasRenderingContext2D, pts: XY[], z: number, colour: string, outline: boolean) {
@@ -548,11 +718,11 @@ export class Renderer {
 
   /** An upright box centred on (cx, cy): left side at 85%, right side at 72% of its colour. */
   box(c: CanvasRenderingContext2D, cx: number, cy: number, z0: number, w: number, d: number, h: number, colour: string,
-    o: { outline?: boolean; shades?: [number, number]; topColour?: string; night?: boolean } = {}) {
-    const [l, r] = o.night ? NIGHT_SIDES : o.shades ?? [0.85, 0.72];
-    if (o.night) {
-      colour = nightTint(colour);
-      if (o.topColour) o = { ...o, topColour: nightTint(o.topColour) };
+    o: { outline?: boolean; shades?: [number, number]; topColour?: string; tint?: boolean } = {}) {
+    const [l, r] = o.tint && this.tintNow ? NIGHT_SIDES : o.shades ?? [0.85, 0.72]; // tinted light: gentler sides, so they stay readable
+    if (o.tint && this.tintNow) {
+      colour = this.tint(colour);
+      if (o.topColour) o = { ...o, topColour: this.tint(o.topColour) };
     }
     const outline = o.outline ?? true;
     const x0 = cx - w / 2, x1 = cx + w / 2, y0 = cy - d / 2, y1 = cy + d / 2, z1 = z0 + h;
@@ -637,13 +807,63 @@ export class Renderer {
     }
   }
 
+  /**
+   * A light dusting of snow on a top face at z: the face frosted a little, and two small drifts on a tile, one on a small
+   * top. What is under it still shows. No outline: the edge under it frames it, and a second line would double it.
+   * In tinted light the snow goes only halfway to the tint, so it stays pale.
+   */
+  snowCap(c: CanvasRenderingContext2D, x: number, y: number, z: number, w: number, d = w) {
+    const t = this.tintNow, snow = t ? tint(SNOW, [t[0], t[1], t[2], 0.5]) : SNOW, a0 = c.globalAlpha;
+    const rect = (cx: number, cy: number, a: number, b: number): XY[] => [[cx - a / 2, cy - b / 2], [cx + a / 2, cy - b / 2], [cx + a / 2, cy + b / 2], [cx - a / 2, cy + b / 2]];
+    c.globalAlpha = a0 * 0.2;
+    this.face(c, rect(x, y, Math.max(0.04, w - 0.08), Math.max(0.04, d - 0.08)), z, snow, false);
+    c.globalAlpha = a0;
+    const n = Math.max(1, Math.round(2 * w * d)), s = Math.min(0.22, 0.45 * Math.min(w, d)), h = hash(Math.round(x * 8 + z * 5), Math.round(y * 8));
+    for (let k = 0; k < n; k++) {
+      const r = hash(h + k * 31, k * 17 + 5), a = s * (0.7 + (r % 7) / 10), b = s * (1.3 - (r % 7) / 10);
+      const mx = Math.max(0, (w - a) / 2 - 0.06), my = Math.max(0, (d - b) / 2 - 0.06);
+      this.face(c, rect(x + ((r % 10) / 4.5 - 1) * mx, y + ((Math.floor(r / 10) % 10) / 4.5 - 1) * my, a, b), z, snow, false);
+    }
+  }
+
+  /** A colour in the time of day's light. */
+  tint(hex: string) {
+    return this.tintNow ? tint(hex, this.tintNow) : hex;
+  }
+
+  /** A soft pool of warm light round a lantern or a campfire at night. */
+  glow(c: CanvasRenderingContext2D, x: number, y: number, z: number, scale: number) {
+    const [gx, gy] = this.P(x, y, z);
+    const g = c.createRadialGradient(gx, gy, 0, gx, gy, this.tw * 0.9 * scale);
+    g.addColorStop(0, 'rgba(250, 199, 117, 0.45)');
+    g.addColorStop(1, 'rgba(250, 199, 117, 0)');
+    c.fillStyle = g;
+    c.fillRect(gx - this.tw, gy - this.tw, this.tw * 2, this.tw * 2);
+  }
+
   item(c: CanvasRenderingContext2D, sc: Scene, name: string, x: number, y: number, z: number, scale = 1) {
     const def = item(name);
     if (!def) return;
     const is = sc.island;
-    const tint = this.night && !DAY_SHAPES.has(def.shape) && !def.rare;
-    const b = (dx: number, dy: number, dz: number, w: number, d: number, h: number, colour: string, outline = this.outlines) =>
-      this.box(c, x + dx * scale, y + dy * scale, z + dz * scale, w * scale, d * scale, h * scale, colour, { outline, night: tint });
+    const tinted = !DAY_SHAPES.has(def.shape) && !def.rare;
+    // with snow lying, the highest parts of a thing out in the open get a cushion of it, drawn over them at the end
+    const t0 = at(is, x, y);
+    const snowy = this.snow && !NO_SNOW.has(def.shape) && (!t0 || roomAbove(t0, z) === Infinity);
+    const parts: number[][] = [];
+    const b = (dx: number, dy: number, dz: number, w: number, d: number, h: number, colour: string, outline = this.outlines) => {
+      if (snowy) parts.push([dx, dy, dz + h, w, d]);
+      this.box(c, x + dx * scale, y + dy * scale, z + dz * scale, w * scale, d * scale, h * scale, colour, { outline, tint: tinted });
+    };
+    this.itemShape(c, sc, def, name, x, y, z, scale, b);
+    if (snowy && parts.length) {
+      const top = Math.max(...parts.map((p) => p[2]));
+      for (const [dx, dy, pz, w, d] of parts) if (pz >= top - 0.05) this.snowCap(c, x + dx * scale, y + dy * scale, z + pz * scale, w * scale, d * scale);
+    }
+  }
+
+  itemShape(c: CanvasRenderingContext2D, sc: Scene, def: NonNullable<ReturnType<typeof item>>, name: string, x: number, y: number, z: number, scale: number,
+    b: (dx: number, dy: number, dz: number, w: number, d: number, h: number, colour: string, outline?: boolean) => void) {
+    const is = sc.island;
     const same = (dx: number, dy: number) => at(is, x + dx, y + dy)?.i === name;
     switch (def.shape) {
       case 'tree': {
@@ -721,17 +941,68 @@ export class Renderer {
         }
         break;
       }
+      case 'ladder': {
+        // against the tallest block beside it, up to just over its top, as far as there is room
+        const t = at(is, x, y);
+        let lean: XY = [0, -1], top = 0;
+        for (const [dx, dy] of [[0, -1], [-1, 0], [1, 0], [0, 1]] as XY[]) {
+          const n = at(is, x + dx, y + dy)?.b.length ?? 0;
+          if (n > top) [lean, top] = [[dx, dy], n];
+        }
+        const h = Math.max(def.height!, Math.min(top - z + 0.35, t ? roomAbove(t, z) : Infinity));
+        const [dx, dy] = lean, o = 0.36;
+        const part = (u: number, dz: number, w: number, hh: number) => (dx ? b(dx * o, u, dz, 0.1, w, hh, def.colour) : b(u, dy * o, dz, w, 0.1, hh, def.colour));
+        part(-0.22, 0, 0.1, h); // the far rail, the rungs, then the near rail
+        for (let k = 0.3; k < h - 0.1; k += 0.35) part(0, k, 0.44, 0.08);
+        part(0.22, 0, 0.1, h);
+        break;
+      }
+      case 'parasol':
+        // a weighted foot, a pole, and a canopy stepping up in stripes of its colour and cream to a tip
+        b(0, 0, 0, 0.3, 0.3, 0.06, '#9c9c92');
+        b(0, 0, 0.06, 0.06, 0.06, 1.14, PANEL);
+        b(0, 0, 1.2, 1, 1, 0.08, def.colour);
+        b(0, 0, 1.28, 0.74, 0.74, 0.08, PANEL);
+        b(0, 0, 1.36, 0.48, 0.48, 0.08, def.colour);
+        b(0, 0, 1.44, 0.1, 0.1, 0.1, PANEL);
+        break;
+      case 'campfire': {
+        // a ring of stones, two crossed logs, and a flame that flickers in the water's 800 ms steps; it glows at night
+        for (const [dx, dy] of [[-0.22, -0.22], [0, -0.32], [0.22, -0.22], [-0.32, 0], [0.32, 0], [-0.22, 0.22], [0, 0.32], [0.22, 0.22]]) {
+          b(dx, dy, 0, 0.14, 0.14, 0.08, '#9c9c92', false); // too small for an outline: it would turn them black
+        }
+        const log = shade('#d49a5c', 0.75);
+        b(0, 0, 0, 0.46, 0.1, 0.1, log);
+        b(0, 0, 0.1, 0.1, 0.46, 0.1, log);
+        if (this.night) this.glow(c, x, y, z + 0.4 * scale, scale);
+        const f = sc.reduced || this.tw < 24 ? 0 : (Math.floor(sc.now / TICK) + hash(x, y)) % 2;
+        b(0, 0, 0.2, 0.32, 0.32, f ? 0.18 : 0.22, def.colour);
+        b(f ? 0.03 : -0.03, f ? -0.02 : 0.02, f ? 0.38 : 0.42, 0.2, 0.2, 0.16, '#fac775');
+        b(f ? -0.02 : 0.03, 0, f ? 0.54 : 0.58, 0.09, 0.09, 0.09, '#fac775');
+        break;
+      }
+      case 'bed': {
+        // one tile: a headboard, a pillow, the blanket and a lower footboard, along the island's +y as this view shows it.
+        // Beds side by side join into one wider bed, as sofas do. u runs along the bed towards the foot, v across it
+        const [fx, fy] = sc.foot ?? [0, 1];
+        const side = (k: number) => at(is, x - fy * k, y + fx * k)?.i === name;
+        const l = side(-1) ? -0.5 : -0.44, r = side(1) ? 0.5 : 0.44, w = r - l, cv = (l + r) / 2;
+        const part = (u: number, v: number, dz: number, lu: number, lv: number, h: number, colour: string) =>
+          b(u * fx - v * fy, u * fy + v * fx, dz, fx ? lu : lv, fx ? lv : lu, h, colour);
+        const wood = '#d49a5c';
+        const ends = [() => part(-0.44, cv, 0, 0.12, w, 0.62, wood), () => part(-0.24, cv, 0.32, 0.22, Math.min(0.56, w - 0.12), 0.08, '#ffffff')];
+        const foot = [() => part(0.12, cv, 0.32, 0.52, w, 0.06, def.colour), () => part(0.44, cv, 0, 0.12, w, 0.4, wood)];
+        // drawn back to front: the head end first when it is the far end from the viewer
+        const headBack = fx + fy > 0;
+        if (headBack) ends[0](); else foot[1]();
+        part(0, cv, 0, 0.76, w, 0.2, wood);
+        part(0, cv, 0.2, 0.76, w, 0.12, PANEL);
+        if (headBack) { ends[1](); foot[0](); foot[1](); } else { foot[0](); ends[1](); ends[0](); }
+        break;
+      }
       case 'lantern': {
         b(0, 0, 0, 0.1, 0.1, 0.95, '#d49a5c');
-        if (this.night) {
-          // a soft pool of light around the lamp
-          const [gx, gy] = this.P(x, y, z + 1.1 * scale);
-          const g = c.createRadialGradient(gx, gy, 0, gx, gy, this.tw * 0.9 * scale);
-          g.addColorStop(0, 'rgba(250, 199, 117, 0.45)');
-          g.addColorStop(1, 'rgba(250, 199, 117, 0)');
-          c.fillStyle = g;
-          c.fillRect(gx - this.tw, gy - this.tw, this.tw * 2, this.tw * 2);
-        }
+        if (this.night) this.glow(c, x, y, z + 1.1 * scale, scale);
         b(0, 0, 0.95, 0.3, 0.3, 0.3, this.night ? def.colour : PANEL);
         b(0, 0, 1.25, 0.36, 0.36, 0.06, INK, false);
         break;
@@ -893,7 +1164,7 @@ export class Renderer {
     const now = sc.now;
 
     if (sc.ring) this.ringAt(c, is, sc.ring.x, sc.ring.y, sc.ring.bad, sc.ring.z, sc.ring.air);
-    if (sc.crossed && sc.crossed.until > now) this.ringAt(c, is, sc.crossed.x, sc.crossed.y, true);
+    if (sc.crossed && sc.crossed.until > now) this.ringAt(c, is, sc.crossed.x, sc.crossed.y, true, sc.crossed.z);
     if (sc.freed) {
       // a plot given up or freed: its dashed edge runs back the way it was drawn, faster, 300 ms
       const t = now - sc.freed.t0;
@@ -908,12 +1179,30 @@ export class Renderer {
     if (sc.site) {
       // where I could make a home: the plot ground, faint, so the square shows before it is mine
       // ponytail: drawn over the cached terrain, so a hill in front of the square gets tinted too; redraw those columns if it shows
-      const S = LIMITS.plotSize, { x, y } = sc.site;
+      const S = LIMITS.plotSize, { x, y } = sc.site, k = sc.siteIn ?? 1;
       c.save();
-      c.globalAlpha = 0.6;
-      this.face(c, [[x - 0.5, y - 0.5], [x + S - 0.5, y - 0.5], [x + S - 0.5, y + S - 0.5], [x - 0.5, y + S - 0.5]], plotZ(is, sc.site), this.night ? nightTint(PLOT_GROUND) : PLOT_GROUND, false);
-      c.restore();
+      c.globalAlpha = 0.6 * k;
+      this.face(c, [[x - 0.5, y - 0.5], [x + S - 0.5, y - 0.5], [x + S - 0.5, y + S - 0.5], [x - 0.5, y + S - 0.5]], plotZ(is, sc.site), this.tint(PLOT_GROUND), false);
+      c.globalAlpha = k;
       this.plotEdge(c, is, sc.site, 1);
+      c.restore();
+    }
+    if (sc.todo) {
+      // a patch that nearly could be a home: its corners, and a dashed ring on each tile still to make flat, empty grass
+      this.plotEdge(c, is, sc.todo.at, 1);
+      c.save();
+      c.setLineDash([4, 3]);
+      c.strokeStyle = INK;
+      c.lineWidth = 1.5;
+      for (const [x, y] of sc.todo.work) {
+        const t = at(is, x, y);
+        const z = !t ? 0 : isWater(t) ? Z_SURFACE : run(t);
+        c.beginPath();
+        for (const [u, v] of [[-0.32, -0.32], [0.32, -0.32], [0.32, 0.32], [-0.32, 0.32]]) c.lineTo(...this.P(x + u, y + v, z));
+        c.closePath();
+        c.stroke();
+      }
+      c.restore();
     }
     if (sc.claim && now - sc.claim.t0 < 600 && is.plots[sc.claim.plot]) {
       this.plotEdge(c, is, is.plots[sc.claim.plot], sc.reduced ? 1 : clamp01((now - sc.claim.t0) / 600));
@@ -924,11 +1213,15 @@ export class Renderer {
     const things: Thing[] = [];
     const present = new Set(sc.players.map((p) => p.v.fp));
     for (const p of sc.players) {
-      things.push({ d: p.fx + p.fy + 0.01, draw: () => this.character(c, p, now, sc.reduced) });
+      // up on a roof, someone goes over the overhang they stand on, which is drawn again over whoever is under it
+      const t = at(is, Math.round(p.fx), Math.round(p.fy));
+      const aloft = !!t && !isWater(t) && p.fz > height(t) + 0.6;
+      things.push({ d: p.fx + p.fy + (aloft ? 0.7 : 0.01), draw: () => this.character(c, is, p, now, sc.reduced) });
       const kind = sc.pets.get(p.v.fp);
       if (p.pet && kind) {
         const pet = p.pet;
-        things.push({ d: pet.x + pet.y, draw: () => this.pet(c, is, pet.x, pet.y, now, false, pet.hopT0, sc.reduced, kind) });
+        const sit = !!pet.sit && pet.x === pet.tx && pet.y === pet.ty;
+        things.push({ d: pet.x + pet.y, draw: () => this.pet(c, is, pet.x, pet.y, now, false, pet.hopT0, sc.reduced, kind, sit) });
       }
     }
     for (const plot of is.plots) {
@@ -957,11 +1250,11 @@ export class Renderer {
           if (def && a.flat) {
             const corners: XY[] = [[a.x - 0.5, a.y - 0.5], [a.x + 0.5, a.y - 0.5], [a.x + 0.5, a.y + 0.5], [a.x - 0.5, a.y + 0.5]];
             const colour = a.thing === 'grass' && plotAt(is, a.x, a.y) >= 0 ? PLOT_GROUND : def.colour;
-            this.face(c, corners, a.z, this.night ? nightTint(colour) : colour, this.outlines);
+            this.face(c, corners, a.z, this.tint(colour), this.outlines);
             if (def.pattern && this.tw >= 24) this.pattern(c, def.pattern, a.x, a.y, a.z, sc);
           } else if (def?.onWater) this.deck(c, sc, a.x, a.y);
           else if (def) {
-            this.box(c, a.x, a.y, a.z, 1, 1, 1, def.colour, { outline: this.outlines, night: this.night });
+            this.box(c, a.x, a.y, a.z, 1, 1, 1, def.colour, { outline: this.outlines, tint: true });
             if (a.thing === 'window') this.windows(c, a.x, a.y, a.z);
           } else this.item(c, sc, a.thing, a.x, a.y, a.z);
           c.restore();
@@ -999,14 +1292,14 @@ export class Renderer {
           redraw.set(idx, r);
         }
       }
-      // an overhang over someone's own tile hangs in front of their head
+      // an overhang over someone's own tile hangs in front of their head; not one they stand on, up on a roof
       const own = at(is, bx, by);
       if (own && run(own) < own.b.length) {
-        let k0 = run(own);
+        let k0 = Math.max(run(own), Math.round(p.fz));
         while (own.b[k0] === AIR) k0++;
-        if (this.P(bx, by, k0)[1] + this.th / 2 > pTop) {
+        if (k0 < own.b.length && this.P(bx, by, k0)[1] + this.th / 2 > pTop) {
           const key = -1 - (by * is.w + bx);
-          const r = redraw.get(key) ?? { mine: false, clip: [], from: run(own) };
+          const r = redraw.get(key) ?? { mine: false, clip: [], from: k0 };
           r.clip.push(rect);
           if (p.v.id === meKey) { r.mine = true; hides = true; }
           redraw.set(key, r);
@@ -1033,6 +1326,8 @@ export class Renderer {
     }
     things.sort((a, b) => a.d - b.d);
     for (const t of things) t.draw();
+    // after a fall: over whatever stands in front, like the names
+    for (const p of sc.players) if (p.land && now >= p.land.t0) this.landed(c, p, now - p.land.t0, sc.reduced);
 
     this.fall(c, sc);
     this.effects(c, sc);
@@ -1078,7 +1373,34 @@ export class Renderer {
     }
   }
 
-  character(c: CanvasRenderingContext2D, p: RP, now: number, reduced: boolean) {
+  /**
+   * How someone sits. On a seat: back in it, facing out. On the ground: towards a campfire beside them, else out at a ledge
+   * or the water beside them with the legs over the edge, else the way they last walked. Only the two sides that face the
+   * viewer can be faced: a character is drawn from the front.
+   */
+  sitPose(is: Island, p: RP): { f: 1 | -1; edge: number; drop: number; back: number } {
+    const tx = Math.round(p.fx), ty = Math.round(p.fy), t = at(is, tx, ty);
+    if (t?.i && item(t.i)?.seat) return { f: -1, edge: 0, drop: p.fz - Math.floor(p.fz + 1e-6), back: 0.06 };
+    const z = Math.round(p.fz);
+    const order: (1 | -1)[] = p.facing === 1 ? [1, -1] : [-1, 1];
+    const next = (f: 1 | -1) => (f === 1 ? at(is, tx + 1, ty) : at(is, tx, ty + 1));
+    for (const f of order) if (item(next(f)?.i ?? '')?.shape === 'campfire') return { f, edge: 0, drop: 0, back: 0 };
+    for (const f of order) {
+      const n = next(f);
+      let below: number;
+      if (!n || isWater(n)) below = z - Z_SURFACE;
+      else {
+        if (n.b[z] && n.b[z] !== AIR) continue; // a wall there: no room for the legs
+        let k = z - 1;
+        while (k >= 0 && (!n.b[k] || n.b[k] === AIR)) k--;
+        below = z - (k + 1);
+      }
+      if (below >= 0.25) return { f, edge: 0.22, drop: Math.min(0.45, below), back: 0 };
+    }
+    return { f: order[0], edge: 0, drop: 0, back: 0 };
+  }
+
+  character(c: CanvasRenderingContext2D, is: Island, p: RP, now: number, reduced: boolean) {
     const v = p.v;
     c.save();
     let lift = 0;
@@ -1096,6 +1418,9 @@ export class Renderer {
       const ph = Math.floor((now - p.act.t0) / 300) % 2;
       dx = ph ? 0.08 : -0.08;
       hop += ph ? 2 : 0;
+    } else if (p.act?.kind === 'wave' && now - p.act.t0 < 600) {
+      // characters have no arms: a wave is two little hops in place, kept with reduced motion as it is the only sign of it
+      hop += Math.floor((now - p.act.t0) / 150) % 2 ? 0 : 3;
     }
     const wet = p.fz < Z_SURFACE;
     if (wet) {
@@ -1105,34 +1430,79 @@ export class Renderer {
       hop = reduced ? 0 : Math.floor(now / TICK) % 2; // in step with the waves
     }
     c.translate(0, -lift - hop);
-    const x = p.fx + dx, y = p.fy - dx, z = p.fz;
+    // sitting: a shorter body, so the head sits low on the seat, and back in it; it settles once the walk there is done
+    retarget(p.seat, v.sit && !p.path.length ? 1 : 0, now, reduced ? 1 : 150);
+    const sit = tween(p.seat, now);
+    const pose = sit > 0 ? this.sitPose(is, p) : null;
+    const out = pose ? (pose.edge - pose.back) * sit : 0; // out to the edge, or back into the seat
+    const x = p.fx + dx + (pose?.f === 1 ? out : 0), y = p.fy - dx + (pose?.f === -1 ? out : 0), z = p.fz;
     const colour = v.colour === 'white' ? '#ffffff' : COLOURS.find((k) => k.name === v.colour)?.hex ?? '#8f88e6'; // white: a villager
     const skin = SKIN_TONES[v.skin] ?? SKIN_TONES[0];
     const ol = this.tw >= 12;
-    // sitting: a shorter body, so the head sits low on the seat; it settles once the walk there is done
-    retarget(p.seat, v.sit && !p.path.length ? 1 : 0, now, reduced ? 1 : 150);
-    const body = 0.95 - SIT_DROP * tween(p.seat, now);
-    this.box(c, x, y, z, 0.32, 0.32, body, colour, { outline: ol });
-    if (v.hat === 'scarf') this.box(c, x, y, z + body - 0.16, 0.48, 0.48, 0.16, '#ee7b6a', { outline: ol }); // a villager's scarf, wider than the head
-    if (p.act?.kind === 'wave' && now - p.act.t0 < 600) {
-      const up = Math.floor((now - p.act.t0) / 150) % 2;
-      this.box(c, x + 0.24, y, z + body - 0.4 + (up ? 0.35 : 0.15), 0.1, 0.1, 0.4, skin, { outline: ol });
+    // landing from a fall: squashed flat and wide for a moment, then a springy bounce back up
+    const since = p.land ? now - p.land.t0 : Infinity;
+    const up = Math.max(0, since - 110);
+    const sq = !reduced && since >= 0 && since < 500 ? 1 - 0.45 * Math.exp(-up / 90) * Math.cos(up / 45) : 1;
+    const ws = 1 + (1 - sq) * 0.6;
+    const bed = sit > 0.5 ? at(is, Math.round(p.fx), Math.round(p.fy))?.i : undefined;
+    if (bed && item(bed)?.shape === 'bed') {
+      // lying in bed: the head on the pillow, the rest a bump under the blanket, eyes shut. Back to front, as the bed is drawn
+      // the head is as wide as when standing, so it reads as the same character; with the body it fills most of the bed
+      const [fx, fy] = this.foot, along = (u: number): XY => [p.fx + u * fx, p.fy + u * fy];
+      const headZ = z + 0.02, hs = 0.42, hl = 0.4, hh = 0.32;
+      const head = () => {
+        this.box(c, ...along(-0.17), headZ, fx ? hl : hs, fx ? hs : hl, hh, skin, { outline: ol, shades: [0.92, 0.84] });
+        c.strokeStyle = v.skin <= 2 ? INK : PANEL;
+        c.lineWidth = 1.5;
+        for (const k of [-0.1, 0.1]) {
+          const [ex, ey] = along(-0.08), [a, b] = [-fy * k, fx * k], d = 0.045;
+          const [ax, ay] = this.P(ex + a - fy * d, ey + b + fx * d, headZ + hh), [bx, by] = this.P(ex + a + fy * d, ey + b - fx * d, headZ + hh);
+          c.beginPath();
+          c.moveTo(ax, ay);
+          c.lineTo(bx, by);
+          c.stroke();
+        }
+      };
+      const bump = () => this.box(c, ...along(0.2), z, fx ? 0.34 : 0.46, fx ? 0.46 : 0.34, 0.18, item(bed)!.colour, { outline: ol, tint: true });
+      if (fx + fy > 0) { head(); bump(); } else { bump(); head(); }
+      c.restore();
+      return;
     }
-    this.box(c, x, y, z + body, 0.42, 0.42, 0.72, skin, { outline: ol, shades: [0.92, 0.84] });
-    // face on the side the character faces; eyes blink every few seconds
+    const facing = sit > 0.5 && pose ? pose.f : p.facing;
+    const body = (0.95 - SIT_DROP * sit) * sq, head = 0.72 * sq;
+    this.box(c, x, y, z, 0.32 * ws, 0.32 * ws, body, colour, { outline: ol });
+    if (sit > 0.5 && pose) {
+      // the lap the way it faces, then the shins down the seat's front, over the edge, or flat on the ground as feet
+      const legs = shade(colour, 0.8), { drop } = pose, f1 = pose.f === 1;
+      this.box(c, x + (f1 ? 0.17 : 0), y + (f1 ? 0 : 0.17), z, 0.3, 0.3, 0.14, legs, { outline: ol });
+      this.box(c, x + (f1 ? 0.35 : 0), y + (f1 ? 0 : 0.35), z - drop, f1 ? 0.1 : 0.3, f1 ? 0.3 : 0.1, drop + 0.08, legs, { outline: ol });
+    }
+    if (v.hat === 'scarf') this.box(c, x, y, z + body - 0.16, 0.48, 0.48, 0.16, '#ee7b6a', { outline: ol }); // a villager's scarf, wider than the head
+    this.box(c, x, y, z + body, 0.42 * ws, 0.42 * ws, head, skin, { outline: ol, shades: [0.92, 0.84] });
+    // face on the side the character faces; eyes blink every few seconds, go wide in a fall and cross after a big one
     const blink = (now + hash(v.id.length, v.name.length) * 13) % 4200 < 130;
     const eye = v.skin <= 2 ? INK : PANEL;
-    const fz = z + body + 0.42;
+    const fz = z + body + 0.42 * sq;
+    const dazed = !!p.land && p.land.h >= 2 && since >= 0 && since < 900;
     for (const off of [-0.1, 0.1]) {
-      const [ex, ey] = p.facing === 1 ? this.P(x + 0.21, y + off, fz) : this.P(x + off, y + 0.21, fz);
-      c.fillStyle = eye;
-      if (blink) c.fillRect(ex - 2, ey, 4, 1.5);
+      const [ex, ey] = facing === 1 ? this.P(x + 0.21 * ws, y + off, fz) : this.P(x + off, y + 0.21 * ws, fz);
+      c.fillStyle = c.strokeStyle = eye;
+      if (dazed) {
+        c.lineWidth = 1.5;
+        c.beginPath();
+        c.moveTo(ex - 2, ey - 3);
+        c.lineTo(ex + 2, ey + 1);
+        c.moveTo(ex + 2, ey - 3);
+        c.lineTo(ex - 2, ey + 1);
+        c.stroke();
+      } else if (p.fallK >= 0) c.fillRect(ex - 2, ey - 3.5, 4, 6);
+      else if (blink) c.fillRect(ex - 2, ey, 4, 1.5);
       else c.fillRect(ex - 1.5, ey - 2.5, 3, 4);
     }
-    const hz = z + body + 0.72;
+    const hz = z + body + head + (v.hat === 'scarf' ? 0 : p.hatLift); // a hat flies off in a fall
     if (v.hat === 'cap') {
       this.box(c, x, y, hz, 0.44, 0.44, 0.14, colour, { outline: ol });
-      if (p.facing === 1) this.box(c, x + 0.3, y, hz, 0.18, 0.36, 0.05, colour, { outline: ol });
+      if (facing === 1) this.box(c, x + 0.3, y, hz, 0.18, 0.36, 0.05, colour, { outline: ol });
       else this.box(c, x, y + 0.3, hz, 0.36, 0.18, 0.05, colour, { outline: ol });
     } else if (v.hat === 'straw') {
       this.box(c, x, y, hz, 0.7, 0.7, 0.05, '#fac775', { outline: ol });
@@ -1155,6 +1525,36 @@ export class Renderer {
         }
       }
     }
+  }
+
+  /**
+   * After a fall: puffs of dust out from the feet as they land, and after a fall of two levels or more, stars circling
+   * the head while they come to. With reduced motion the stars stand still, and there is no dust.
+   */
+  landed(c: CanvasRenderingContext2D, p: RP, since: number, reduced: boolean) {
+    const k = since / 350;
+    if (k < 1 && !reduced && p.fz >= Z_SURFACE) {
+      const [sx, sy] = this.P(p.fx, p.fy, p.fz);
+      c.fillStyle = PANEL;
+      c.strokeStyle = INK;
+      c.lineWidth = 1;
+      for (const a of [0.4, 2.7, 3.6, 5.9]) {
+        const r = this.tw * (0.2 + 0.25 * easeOut(k)), s = 5 * (1 - k);
+        c.globalAlpha = 1 - k;
+        c.fillRect(sx + Math.cos(a) * r - s / 2, sy + Math.sin(a) * r * 0.5 - s / 2 - 2, s, s);
+        c.strokeRect(sx + Math.cos(a) * r - s / 2, sy + Math.sin(a) * r * 0.5 - s / 2 - 2, s, s);
+      }
+      c.globalAlpha = 1;
+    }
+    if (p.land!.h < 2 || since > 1600) return;
+    const top = p.fz + 0.95 - SIT_DROP * tween(p.seat, since + p.land!.t0) + 0.72;
+    const [hx, hy] = this.P(p.fx, p.fy, top);
+    c.globalAlpha = Math.min(1, (1600 - since) / 300);
+    for (let i = 0; i < 3; i++) {
+      const a = (reduced ? 0 : since / 180) + (i * 2 * Math.PI) / 3;
+      star(c, hx + Math.cos(a) * this.tw * 0.3, hy + Math.sin(a) * this.tw * 0.1, Math.max(5, this.tw * 0.09));
+    }
+    c.globalAlpha = 1;
   }
 
   /** Clips to what is above the water's surface around (x, y): the surface cuts a square body of half-width h. */
@@ -1193,7 +1593,7 @@ export class Renderer {
     c.restore();
   }
 
-  pet(c: CanvasRenderingContext2D, is: Island, x: number, y: number, now: number, asleep: boolean, hopT0: number, reduced: boolean, pet: Pet) {
+  pet(c: CanvasRenderingContext2D, is: Island, x: number, y: number, now: number, asleep: boolean, hopT0: number, reduced: boolean, pet: Pet, sit = false) {
     const wet = swimming(is, Math.round(x), Math.round(y));
     const z = wet ? Z_SURFACE - 0.12 : zAt(is, Math.round(x), Math.round(y)); // a swimming dog keeps its head up
     const colour = PET_COLOURS.find((k) => k.name === pet.colour)?.hex ?? '#f2ae45';
@@ -1204,7 +1604,15 @@ export class Renderer {
     const hk = (now - hopT0) / 400;
     if (hk < 1 && !reduced) c.translate(0, -6 * Math.sin(Math.PI * hk));
     const wag = !asleep && !reduced && Math.floor(now / 250) % 2 ? 0.05 : -0.05;
-    if (pet.kind === 'cat') {
+    if (sit) {
+      // sitting up on its haunches: the body upright and the head above it, the tail on the seat
+      if (pet.kind !== 'cat') b(-0.16, pet.kind === 'dog' ? wag : 0, 0.02, 0.09, 0.07, 0.07, pet.kind === 'bunny' ? (pet.colour === 'white' ? PANEL : '#ffffff') : colour);
+      b(-0.02, 0, 0, 0.21, 0.2, 0.28);
+      if (pet.kind === 'cat') b(-0.02, 0.13, 0, 0.24, 0.05, 0.05); // curled round its feet
+      b(0.08, 0, 0.26, 0.18, 0.18, 0.17);
+      if (pet.kind === 'cat') for (const e of [-0.05, 0.05]) b(0.1, e, 0.43, 0.05, 0.05, 0.07);
+      if (pet.kind === 'bunny') for (const e of [-0.04, 0.04]) b(0.06, e, 0.43, 0.04, 0.05, 0.2);
+    } else if (pet.kind === 'cat') {
       b(-0.2, wag, 0.12, 0.05, 0.05, 0.26); // tail up
       b(0, 0, 0, 0.3, 0.18, 0.2);
       b(0.16, 0, 0.14, 0.18, 0.18, 0.16);
@@ -1559,7 +1967,7 @@ export function drawIcon(canvas: HTMLCanvasElement, thing: string | { char: Play
     r.oy = h * 0.88;
     const rp = newRP(thing.char, { ...is, tiles: [{ b: [] }] }, -1e9, false);
     rp.fz = 0;
-    r.character(c, rp, 1000, true);
+    r.character(c, is, rp, 1000, true);
   }
 }
 

@@ -48,9 +48,9 @@ Decisions already made by this list:
 The world is a block grid of flat-shaded blocks with a dark ink outline, seen from an angled view that turns in quarter turns on the island. Rooms are always seen from the front.
 
 - The island is one shared outdoor world. The host picks its size when creating it.
-- A new island is generated from a random seed. It is one island, or two, three or more islands a swim or a bridge apart: a small island is always one, a medium one can be two, a large one up to three, and a huge one one, three or many. The land rolls in terraces one level at a time, from smooth noise, with flat hilltops on medium and larger islands, woods and meadows, beaches of varying width, stretches of rocky shore in stone, ponds and a river that winds to the sea with a bridge where it cuts the land in two. Rocks, bushes and reeds stand by the water.
+- A new island is generated from a random seed, one of about four billion, so no two groups get the same island unless they share a save. It is one island, or two, three or more islands a swim or a bridge apart: a small island is always one, a medium one can be two, a large one up to three, and a huge one one, three or many. The land rolls in terraces one level at a time, from smooth noise, with flat hilltops on medium and larger islands, woods and meadows, beaches of varying width, stretches of rocky shore in stone, ponds and a river that winds to the sea with a bridge where it cuts the land in two. Rocks, bushes and reeds stand by the water.
 - The village is a 7 by 7 green at ground level with the notice board on a square of path in its middle. Footpaths run from the green to the patches for homes. Large and huge islands have one or more little islands with a chest, out of swimming reach.
-- Every new island keeps these rules, and a unit test checks them on several seeds of every size: the outer ring of the grid is sea, neighbouring tiles differ by at most one level, every patch for a home is flat and empty and can be walked to from the notice board, every bridge can be reached, and the chests cannot. An island that breaks a rule is made again from the next seed, and after 30 tries the generator makes a plainer one.
+- Every new island keeps these rules, and a unit test checks them on every size: the outer ring of the grid is sea, neighbouring tiles differ by at most one level, every patch for a home has a little work left on it and is fit for a home once that is done, and can be walked to from the notice board, every bridge can be reached, and the chests cannot. The test runs four fixed seeds and four new random ones each time, named in its title; SEED=123 runs one again, and SEEDS=500 runs that many at random. An island that breaks a rule is made again from the next seed, and after 30 tries the generator makes a plainer one.
 - Each player's home is a plot on the island, and each plot has one room behind a house door. The first version had no rooms. They were the first feature after 1.0 (see Rooms).
 - The look uses dark outlines and a small colour palette. All designs are original.
 
@@ -67,10 +67,13 @@ A size of 128 by 128 was tried and left out: it was too large for a group of fri
 
 How the world is built:
 
-- The world is made of columns, not free 3D. Each tile is a stack of up to 256 levels with at most one item, and a stack can have gaps: a block can hang in the air, so roofs, porches, lintels over doors and arches are possible. Up a tall build the view climbs along with the character, and a character behind a tower shows through it.
+- The world is made of columns, not free 3D. Each tile is a stack of up to 16 levels with at most one item, and a stack can have gaps: a block can hang in the air, so roofs, porches, lintels over doors and arches are possible. Up a tall build the view climbs along with the character, and a character behind a tower shows through it.
 - A block in the air must hold on to another block: beside it at the same level, or directly above or below it. Taking a block out of the middle of a stack leaves a gap; taking the top one also clears any gap under it.
 - A gap splits a stack into parts, and a tap works on the part it hits, as a tap on a stack always did: Build puts a block on that part, Remove takes that part's top block, so tapping the same spot again builds a tower or takes it down. Only a tap on a block's side where the spot beside it is in the air builds there instead; a box drawn in the air shows it first. The keyboard cursor reaches any level, a block in the middle of a stack included.
-- People and things stand on the ground part of a column, the blocks from the bottom up to the first gap. They walk under an overhang, not on top of it. A tile needs two blocks of room under an overhang to walk on, a thing needs two, and a tree three. Things stand on the ground only, never on top of an overhang.
+- A tile can have more than one floor: its ground, the top of the blocks from the bottom up to the first gap, and the top of each part above a gap that has two levels of room above it or open sky. People walk on every floor: under an overhang and on top of it, so roof terraces, balconies, upper floors and arches people walk over and under are possible. A tile needs two blocks of room under an overhang to walk on, a thing needs two, and a tree three. Things stand on the ground only, never on top of an overhang.
+- A character steps one level up or down, and goes higher by stairs or by a ladder. A ladder leans on a block beside it at least two levels high, and climbs from its own tile to any floor beside it, as high as there is room over the ladder.
+- A character also jumps down more than one level when there is room over the landing for the leap. A walk takes stairs or a ladder when there are some, since a jump counts as ten steps.
+- When the block under someone is taken away, they fall: to the floor below on the same tile, onto a seat there (sitting), into shallow water, or else to the nearest free tile. A fall never hurts. A block is never built where someone stands, at their feet or head height, but the one under their feet can be taken away.
 - An overhang over someone is drawn in front of them, and turns see-through when it covers the player's own character, like a tower in front of them.
 - A path built on grass or sand is laid into it, flush with the ground, so it is not a step. A carpet lies in a room floor the same way. The ground stays under it: taking the path or carpet up brings it back. Nothing is built on a laid path or carpet until it is taken up. On any other block they are blocks like the rest.
 - The sea's waves go on past the grid to the edge of the view, so the island never sits on a plain blue square.
@@ -78,15 +81,15 @@ How the world is built:
 - Blocks stack: grass, sand, stone, path, wood and roof. A house is built by stacking wood and roof blocks. Rooms added a room wall and a floor block.
 - Grass, sand, floor and marble are ground. Ground placed on a tile's ground takes its place in one tap: sand turns grass into sand, marble turns a room floor into marble. A tile's bottom block is its ground whatever it is made of, so the path around the notice board can be painted too, and so can a grass or sand block on top of a hill. On its own kind ground stacks, so hills still build up. Other blocks, stone included, always stack. Painting adds no height, so it works on a stack that is full. Undo paints the old ground back. A carpet lies in marble as it does in a floor.
 - Water is the lowest level. In the first version it could not be placed or removed. Now the Water entry in the build bar turns a tile with one block and no item into water, and any block built on water fills it. Changing the ground does not need water: ground is painted over ground. Only a bridge goes on water at the edge: the outer ring of the grid stays sea, so the island cannot grow to the border. Rooms have no water. Undo works both ways.
-- Items stand on top of a stack: tree, flower, sofa, bench, table, fence, lantern and door, plus the game parts and rare items in Goals and play. A sofa is roof coral and seats one player per tile, and sofas placed side by side join into one long sofa. Fences join the fences and gates next to them: in a line either way, around a corner, or where lines meet. A door only goes in a wall: between two wood, stone or room wall blocks at its own height.
-- A character can step one level up or down. Water and items block the way, except flowers and bridges.
+- Items stand on top of a stack: tree, flower, sofa, bench, table, fence, lantern, ladder, parasol and door, plus the game parts and rare items in Goals and play. A sofa is roof coral and seats one player per tile, and sofas placed side by side join into one long sofa. Fences join the fences and gates next to them: in a line either way, around a corner, or where lines meet. A door only goes in a wall: between two wood, stone or room wall blocks at its own height.
+- A character can step one level up or down, and down further by jumping. Water and items block the way, except flowers, bridges and ladders.
 - Characters swim in shallow water: water within two tiles of land, entered from ground at most one level high. The open sea stays closed, so the little islands need a bridge and nobody swims to the edge of the grid. Each step in water counts as three, so a walk goes round a pond unless swimming is much shorter. Mazes built from fences and gates can be skipped through water next to them.
 - Each block type has one base colour. Its top, left and right sides are lighter and darker shades of it.
 - On phones the game starts zoomed in, so tiles are large enough to tap, and the player pans around.
 
 ## Characters and social
 
-Each player makes a simple blocky character. Chat shows in speech bubbles over heads, with a chat log as the readable backup.
+Each player makes a simple blocky character: a body and a head, with no arms, and legs only when sitting, where they show the pose. Chat shows in speech bubbles over heads, with a chat log as the readable backup.
 
 - A character has a name, a skin tone, a colour, a hat and a one-line motto shown when someone taps them.
 - Hats: none, cap, straw hat or beanie.
@@ -102,12 +105,13 @@ Each player makes a simple blocky character. Chat shows in speech bubbles over h
 Every player makes one plot on the island their home, and pets live there.
 
 - A plot is 6 by 6 tiles. A player without a home makes one on any flat, empty grass: 36 tiles with a grass top at one height, a hilltop too, with no water, slopes, sand, trees, flowers or building, and at least one tile of space to every other plot, corners included. Saves with homes that touch still load. The plot's edge and the square are drawn at the height of its ground. Standing on such land shows the square in the plot's lighter green, as near the player's middle as the land allows, with "Make your home here". The one who makes it is the owner.
-- There are no free plots: a plot is there only while someone owns it. An island holds as many plots as it has homes: four on a small island, six on a medium or large one and ten on a huge one. A small island made before small islands had four keeps its six. A new island has that many flat, empty patches: half of them around the green, the rest further out, some up on the hills. They make good first homes.
+- There are no free plots: a plot is there only while someone owns it. An island holds as many plots as it has homes: four on a small island, six on a medium or large one and ten on a huge one. A small island made before small islands had four keeps its six. A new island has that many patches for homes: half of them around the green, the rest further out, some up on the hills. They are nearly flat, not quite: each has a bump, a dip, a rock, a bush or a flower or two to tidy away first, and so do the flat hilltops, so a home starts with a little work on the land. Standing on a patch that is at most six tiles from being a home shows its corners and a dashed ring on each tile still to do, with "A home could go here. First make the 2 marked tiles flat, empty grass, level with the rest."; when the last one is done, "Make your home here" shows instead.
 - The owner can give the plot up from the menu, and the host can free any plot. Either way the square is no plot any more: what was built on it stays as shared land that anyone can change, its room is emptied, and rare items go back into the owner's bag.
 - The plot's ground is drawn in a lighter green with a thin dashed line around it, so everyone sees where it is. A plot has no fence.
 - Only the owner and friends they allow can build on a plot. The owner builds their house there from normal blocks and decorates with items.
 - Everyone can walk onto a plot and see it, like a garden in a village.
 - A pet is adopted at the notice board once its request is done. The owner picks a dog, a cat or a bunny, in one of the six character colours or white. It follows its owner around. The dog swims after its owner. A cat or a bunny waits on the shore and hops over when its owner comes out of the water further along.
+- When its owner sits down, the pet sits up too: beside them on the same sofa or bench when that seat is free, with a hop, or else where it is. It gets down if someone comes to sit there.
 - Now and then a pet wishes for something: a flower, a rest on a sofa or bench, a walk on the beach, a wave or a dance. The wish shows in a thought bubble over the pet and as a message to the owner. When the owner does it, hearts rise and the pet waits two minutes before the next wish. Wishes are of the moment and are not saved.
 - When an owner is not on the island, their plot stays protected and their pet sleeps on it.
 - The host cannot build on someone's plot. The host can free it, or hand it to a player who has no home, the host included, for example when its owner lost their key or no longer plays.
@@ -157,21 +161,26 @@ Requests come in strands. Each strand starts small, and its next request shows, 
 | The water | Build a bridge of 3 blocks ★ | The table item |
 | | Dig a pond of 8 water tiles | The brick block |
 | | Build a bridge to a little island and open its chest (large and huge islands only) | Rocks, bushes and reeds to build with |
-| A home and its room | Make a home on flat, empty grass | The carpet block |
+| A home and its room | Tidy a marked tile where a home could go | The campfire item |
+| | Make a home on flat, empty grass | The carpet block and the bed |
 | | Put a door in a wall | The armchair |
 | | Put 2 armchairs in a room | A golden sofa for everyone on the island |
+| | Sit by a campfire (comes after the tidying) | The speaker block |
 | | Put up 3 lanterns in rooms | A golden tree for everyone on the island |
 | Together | Two players sit on a sofa together ★ | A star next to the island's name |
 | | Two players dance at the same time, within hearing | The marble block |
+| | Two players sit round a campfire (comes after the next one) | A golden campfire for everyone on the island |
 | | Visit a room with a friend (comes after the first home) | A golden bench for everyone on the island |
+| Up on the roofs | Climb onto a roof | The parasol item |
+| | Take 3 tumbles off a roof: a fall when the block under someone goes, or a jump down | A golden ladder for everyone on the island |
 
 - Everyone's building counts towards the requests. The server keeps the count.
 - A chest on a little island opens once, for the first player who taps it, and gives them a random rare item.
 - A request for two players only shows when at least two players are on the island. When nothing is open but requests are left, the board says that more show up as these are done, or that the next ones need more players.
 - A golden reward goes into the bag of every player on the island at that moment.
 - Everything else is available from the start: the first version's blocks, the tree, the white flower, the sofa and the bench.
-- Villagers visit now and then: white with a coral scarf, they wander shared land and show their own ask on the board, such as "Put up 2 lanterns". When it is done, every player on the island gets a random rare item and the villager leaves. The next one comes five minutes later.
-- Rare items are golden versions of the tree, sofa, bench and lantern, with a white sparkle. Each player keeps theirs in a bag, which the save holds by key fingerprint. They are built only on the player's own plot or in their own room, and go back into the owner's bag when taken off, or when the host frees the plot.
+- Villagers visit now and then: white with a coral scarf, they wander shared land and show their own ask on the board, such as "Put up 2 lanterns". There are eleven asks: flowers, lanterns, benches, a pond, paths, trees, roof blocks, windows, a ladder, climbing onto a roof, and lighting a campfire. A villager only asks for what the island can build. When it is done, every player on the island gets a random rare item and the villager leaves. The next one comes five minutes later.
+- Rare items are golden versions of the tree, sofa, bench, lantern, ladder and campfire, with a white sparkle. Each player keeps theirs in a bag, which the save holds by key fingerprint. They are built only on the player's own plot or in their own room, and go back into the owner's bag when taken off, or when the host frees the plot.
 - Players trade rare items from the player card: give one, ask for one, or both. The offer goes only to that player, who accepts or turns it down. Everyone can see which rare items a player holds.
 - Game parts let players make small games: a gate, a switch that opens and closes the gates up to 5 tiles away on the same land, a teleporter (a walk that ends on one goes on to the next free one) and one-way tiles that nobody steps onto against the arrow. They are available from the start.
 
@@ -181,7 +190,7 @@ Every action works with touch, mouse and keyboard, and none needs a long press o
 
 | Action | Touch | Mouse | Keyboard |
 | --- | --- | --- | --- |
-| Walk | Tap a tile with the Walk tool | Click a tile | WASD or arrows |
+| Walk | Tap a tile with the Walk tool. Tap a roof's top to walk onto it | Click a tile or a roof | WASD or arrows: held down, the character keeps walking. With Shift, the step goes to the highest floor of the next tile, such as onto a roof |
 | Sit | Tap a sofa or bench | Click a sofa or bench | F when next to it |
 | Go through a door | Tap the door | Click the door | F when next to it |
 | Switch walking and building | Tool buttons | Tool buttons | B |
@@ -271,7 +280,7 @@ Other protections:
 
 ## Sound
 
-Short blips for other players' chat (one each for say, shout and whisper), a soft chime when someone joins or a villager gives a gift, and quiet lounge music: four soft chords, a slow bass and a sparse tune. Everything is made in the browser with Web Audio, and no sound file is loaded. Browsers allow sound only after the first touch, click or key. The menu has switches for sound effects and for music, kept on the device. A hidden tab is silent. Sound is never the only signal: every sound goes with a message or a change on screen.
+Short blips for other players' chat (one each for say, shout and whisper), a soft chime when someone joins or a villager gives a gift, and quiet lounge music: four soft seventh chords, a bass and a sparse tune. There are four pieces. By day two take turns about once a minute: the first lounge piece, and a brighter one a little quicker with a bass that walks up the chord. At night, by the player's own clock, a slow, low one with few notes plays. Inside a room a cosy one plays its chords short on the off beats, as a jazz piano does. The piece changes at the end of a bar, never in the middle of one. Everything is made in the browser with Web Audio, and no sound file is loaded. Browsers allow sound only after the first touch, click or key. The menu has switches for sound effects and for music, kept on the device. A hidden tab is silent. Sound is never the only signal: every sound goes with a message or a change on screen.
 
 ## First version and later
 
@@ -308,6 +317,12 @@ Later:
 - [x] Swimming in shallow water. See World.
 - [x] A huge size with ten homes, little islands with a chest, a picture of the new island before it is made, and an island map. See World, Goals and play, and Interface.
 - [x] Space between homes, homes on flat high ground, and sitting down and standing up in 150 ms. See Homes and pets, and Motion.
+- [x] Campfires, beds and speakers. See Campfires, beds and speakers.
+- [x] A day that goes round: morning, day, golden hour, dusk and night, by the player's clock or the sun where the host lives, and in step with the weather. See A day that goes round.
+- [x] Snow that lies on things while it snows. See Snow that lies on things.
+- [x] Sitting on the ground, on a ledge or a roof's edge, and on the beach by the water. See Sitting anywhere.
+- [x] Requests that teach tidying a patch before the home, and the campfire requests. See Requests for tidying and the campfire.
+- [ ] A golden hour that looks like one. The tint alone makes it only a little warmer than the day. Low sunlight would sell it: long soft shadows from blocks, trees and characters away from the sun, sides facing the sun lit warm and the other sides cool. Shadows would also help the day and the night. They would need a shadow pass over the terrain picture, made again when the part of the day changes, and the contrast rules would have to hold on shaded faces.
 
 Notes for real-time weather:
 
@@ -317,6 +332,40 @@ Notes for real-time weather:
 - The server, never a browser, asks Open-Meteo (OpenMeteo GmbH, Switzerland; servers in Europe and North America): once to find the city, then for the current weather every 15 minutes while someone plays. The host can look up a city at most every 10 seconds. This is the game's only outgoing connection from the homelab. The free API is for non-commercial use, and the menu credits Open-Meteo and GeoNames as their licence asks.
 - Rain and snow fall in steps, eight a second, under the names and bubbles. Fog, clouds and storms dim the terrain, not the characters. The weather's name shows next to the island's name for everyone, which is all that shows with reduced motion.
 - Weather is decoration only. It never blocks building or walking.
+
+## Campfires, beds and speakers
+
+Built on 4 December 2026.
+
+- A campfire: an item on the ground, a ring of stones, two crossed logs and a flame in three tiers that flickers in the 800 ms steps the water and trees use, so it costs no more to draw. From dusk it glows like a lantern. It is decoration only: it never spreads and never hurts. People sit round it on the ground, facing it (see Sitting anywhere). With reduced motion the flame stands still. The tidy request unlocks it.
+- A bed: one tile, with a headboard, a pillow, the blanket and a lower footboard. Its head is towards the island's north (its -y), whichever way the view is turned. Beds side by side join into one wider bed, as sofas join. F, Sit or a tap on it lies the character down: the head, as wide as when standing, on the pillow with the eyes closed, and the body a bump under the blanket that fills most of the bed. Any walk gets it up. The home request unlocks it. It was two tiles long at first, but a character looked lost in it.
+- A speaker: a block, built and taken away like any other, with no owner. It is only for the look: two cones on its two visible sides. It plays nothing, and the normal music goes on as before. Sitting by a campfire unlocks it.
+
+## A day that goes round
+
+- The day has five parts: morning, day, golden hour, dusk and night. Each tints the terrain, the blocks, the furniture and the sea: the morning soft and a little pink, the golden hour warm, dusk violet and darker, the night blue as before. Characters, names, flowers, lanterns, campfires, game parts and rare items keep their colours. Windows, lanterns and campfires light up from dusk. In any tinted light the sides of blocks are shaded more gently, so they stay readable. The night music plays at night only.
+- By each player's own clock, which is never sent: morning from 6:00, day from 9:00, the golden hour from 17:45, dusk from 19:15 and night from 20:00 to 6:00, so friends in different time zones each see their own time.
+- When the weather follows the host's city, the host can tick "Morning, golden hour and night follow the sun there too". Then the server asks Open-Meteo for sunrise and sunset with the weather and tells everyone only the part of the day, never the times: morning from half an hour before sunrise to two and a half hours after, the golden hour in the hour and a half before sunset, dusk for 45 minutes after it. It hints at where the host lives no more than the weather does, and the menu note says so. Turning the weather off turns this off too.
+- It goes with the weather: clouds and storms mute the golden hour halfway to day and darken the dusk, fog pales the morning, and rain at night is darker still.
+- The Look and colour rules hold: every top face keeps 3:1 against the ink at every part of the day in every weather (the lowest is dusk under clouds), every side 2.45:1 (roof coral's side on a rainy night), and a test checks each one. Colours do not animate: the tint changes in one step when the part of the day changes.
+
+## Snow that lies on things
+
+- While it snows, a light dusting lies on the top faces where snow would settle: the ground, block tops, roofs, trees, bushes, fences, beds and the backs of sofas and benches. Each top is frosted a little (snow white at 20%) with two small drifts on a tile and one on a small top, at places fixed for each tile, so what is under it still shows. A full white cover looked too thick. None lies on water, under an overhang, in rooms, on flowers, lanterns, ladders or game parts, or on a campfire's tile. At dusk and night it goes halfway to the tint, so it stays pale.
+- It is drawn into the terrain picture, so it costs nothing a frame. It goes when the snow stops. The snow has no outline of its own, and the frost stops short of the tile's edge, so the grid lines are not doubled or lightened.
+
+## Requests for tidying and the campfire
+
+- The home strand starts with tidying: "Tidy a marked tile where a home could go" counts when a marked tile of a home's patch becomes flat, empty grass, and making a home on a patch with nothing left to tidy counts too. It unlocks the campfire. "Make a home on flat, empty grass" comes after it and unlocks the carpet and the bed.
+- After the tidying, "Sit by a campfire" unlocks the speaker, and in the together strand "Two players sit round a campfire" gives everyone a golden campfire. Villagers can ask "Light a campfire" once it is unlocked; a villager asks only for what the island can build.
+- Falling already has its request: "Take 3 tumbles off a roof", after "Climb onto a roof", gives everyone a golden ladder. It stays as it is.
+
+## Sitting anywhere
+
+- A Sit button next to Wave and Dance, and F with nothing to use nearby, sit the character down where it stands. Any walk stands it up again.
+- A player who sends nothing for a minute (no walk, no chat, no building, not even typing) sits down where they stand, as if they had pressed Sit. The server does it, so it works with the tab in the background too. Not in the water, and not someone already sitting. After two minutes the "zzz" shows as before. If the floor under it goes, it falls unhurt as when standing.
+- On open ground it sits facing the way it last walked, or towards a campfire in front of it. At a ledge or a roof's edge with a drop of a quarter level or more in front, it sits on the edge facing the drop, with its shins down the side. On a beach next to the water it faces the sea with its legs over it.
+- The seated pose is the one used on sofas. Sitting on the ground counts for the pet's wish for a rest.
 
 ## Ideas under evaluation
 
@@ -328,25 +377,9 @@ Decisions made on the way:
 - The very big map is the Huge size, 96 by 96 with ten homes. 128 by 128 was too large.
 - A new island does not need to be one large island: it can be several small or middle-sized islands.
 
-Postponed: walkable roofs, with the ladder and falling. Nothing changed for them yet.
-
-### Walkable roofs
-
-- Today: a character's place is a tile, and their height is the top of the tile's ground part. They always stand under an overhang, never on it.
-- Change: a tile can have more than one floor: the ground, and the top of each part above a gap that has two blocks of room above it or open sky. A character's place becomes a tile and a floor.
-- What it touches: path finding by tile and floor, with steps of one level between floors. The walk and sit messages and the player view carry the floor. The server checks walks by floor, refuses a block where someone stands, and drops someone to the floor below when the block under them goes. A tap on a roof walks onto the roof. Drawing puts a character on a roof after the roof, and one under it before.
-- What it gives: roof terraces, balconies, real upper floors in houses, and arches that are bridges people walk over and under.
-- Things on roofs: a tile holds one thing today, and things on upper floors would change the save format. A first version keeps things on the ground floor only. Player positions are not saved, so that version needs no save change.
-- Cost: the largest on this list.
-
-### Ladder
-
-- An item set against a wall that climbs any height on one tile. Without it, a roof four blocks up needs a staircase four tiles long.
-- Useful only once roofs are walkable.
-
-### Falling
-
-- When the block under someone is removed, they drop to the floor below in 200 ms. It is needed only once roofs are walkable.
+- Walkable roofs, the ladder and falling are done: see How the world is built.
+- Things stay on the ground floor only: a tile holds one thing, and things on upper floors would change the save format. Player positions are not saved, so walkable roofs needed no save change.
+- A stack is at most 16 levels high, down from 256: a tower of 256 could not be seen whole on any screen, and 16 levels are room for a house of four floors. A save with a taller tower still loads, with the tower cut down to 16 levels.
 
 ## Look and colour
 
@@ -365,6 +398,8 @@ The look is flat-shaded blocks in warm, sunny colours, with one dark ink colour 
 | World | Flower white | `#ffffff` | 14.2:1 |
 | World | Flower pink | `#ed93b1` | 6.4:1 |
 | World | Flower yellow | `#fac775` | 9.1:1 |
+| World | Speaker | `#aca7bb` | 6.1:1 |
+| World | Snow | `#f4f6fb` | 13.2:1 |
 | World | Ink outline | `#2a2a33` |  |
 | Characters | Purple | `#8f88e6` | 4.6:1 |
 | Characters | Orange, also the pet | `#f2ae45` | 7.4:1 |
@@ -432,8 +467,8 @@ Night palette:
 - Night sides are shaded more gently, at 92% and 84% brightness.
 - With this, every night top face stays at 3.5:1 or more against the ink. The lowest right sides are roof at 2.6:1, water and stone at 2.7:1 and wood at 2.9:1, about the same as by day.
 - Characters, pets, flowers, game parts, rare items, name labels and the interface keep their day colours at night, so they stand out.
-- Night follows each player's own clock, from 20:00 to 6:00, so friends in different time zones see their own evening. Nothing about the time is sent.
-- Lanterns light up at night with a soft glow, and window blocks light up in flower yellow. By day their glass is water blue.
+- Night is one of five parts of the day: see A day that goes round for the others, their tints and when they come.
+- Lanterns and campfires light up from dusk with a soft glow, and window blocks light up in flower yellow. By day their glass is water blue.
 - The roof's night top face is 3.49:1, which the test accepts as 3.5:1.
 
 Adding a colour after this:
@@ -448,15 +483,18 @@ Motion is small and quick for things players do all the time, and saved up for t
 | Moment | Why it moves | How often | Motion |
 | --- | --- | --- | --- |
 | Walking, joining, leaving | Shows where a character went, so nobody teleports | Constant | A plain two-frame hop per tile at 120 ms per tile, with no easing. A joining character drops in from 8 px above over 300 ms. A leaving one fades out over 200 ms |
-| Sitting down and standing up | Shows the change of pose, so it does not snap | Often | The body lowers onto the seat over 150 ms with the quick ease-out curve, once the walk there is done, and rises the same way |
+| Climbing a ladder | Shows how the character got up | Sometimes | Straight up the ladder on its tile at 150 ms a level, then across onto the floor; down is across, then down the ladder |
+| Falling and jumping down | Funny, and shows that nobody gets hurt | Rare | The character hops up off the edge and drops along a curve, faster the higher it was, with its hat lifting off and eyes wide. On landing it squashes flat and springs back, dust puffs out, and after a drop of two levels or more three stars circle its head for 1.6 seconds and its eyes are crosses. A slide whistle goes down, and a bump sounds as it lands. Through my own fall the view holds still, so I see myself tumble, and from the landing it glides down after me in 250 ms. With reduced motion the character and the view are there at once, and the stars stand still |
+| Sitting down and standing up | Shows the change of pose, so it does not snap | Often | The body lowers onto the seat over 150 ms with the quick ease-out curve, once the walk there is done, and rises the same way. Seated, the character sits back in the seat and faces out of it, away from its back, with its lap along the seat and its shins down the front. A pet sitting with its owner sits up on its haunches. On the ground the lap is on the ground; at a ledge or by the water the character sits further out with its shins down the side. In a bed it lies down the same way, with the head on the pillow |
 | Swimming | Shows that the character is in the water | Sometimes | Only the head and shoulders show above the surface. Instead of hops, the swimmer bobs 1 px in the waves' 800 ms steps, and a ring spreads round them every 1.6 seconds. Stepping in throws up four drops for 350 ms. With reduced motion only a still ring shows |
 | Placing and removing a block | Confirms the tap was heard | Very often | A placed block drops 4 px and settles from 106% to 100% size in 120 ms. A removed block shrinks to 90% and fades in 100 ms. A path or carpet laid into the ground does the same with its flat face only, and without the drop. A bridge moves as its deck on posts |
 | Speech bubbles and typing | Makes new chat noticeable without a sound | Often | A bubble grows from 95% to 100% and fades in over 150 ms. Older bubbles slide up 200 ms. The typing bubble shows three dots that pulse in turn |
 | Chat log and name labels | Shows what is new without disturbing reading | Often | A new chat log line fades in and slides up 8 px in 150 ms. Older lines never move on their own. A name label fades in over 150 ms when its character appears, and glides to its new place in 150 ms when labels re-stack |
-| Buttons, drawer and messages | Feedback, and showing where a panel came from | Often to sometimes | A pressed button shrinks to 97% in 160 ms. The "More" drawer slides up from the bottom edge in 250 ms and leaves the same way. "Island saved" slides down from the top in 200 ms |
+| Buttons, drawer and messages | Feedback, and showing where a panel came from | Often to sometimes | A pressed button shrinks to 97% in 160 ms. The "More" drawer slides up from the bottom edge in 250 ms and leaves the same way. "Island saved" slides down from the top in 200 ms. The prompt at the bottom (a home, the doorbell, a trade offer) fades in and rises 8 px in 150 ms, and goes at once; with reduced motion it only fades |
+| Where a home could go | Avoids a sudden change in the world | Sometimes | The square for a home, in the plot's lighter green with its corner marks, fades in over 150 ms when it appears. It does not move when it shifts with the character's walk. The marks on tiles still to tidy come and go at once: the tile's own place or remove motion shows the change |
 | View changes | Avoids a sudden jump | Sometimes | The view glides back to the character in 250 ms. Zoom steps take 150 ms. A block that hides the character fades to see-through in 150 ms. Going through a door fades the new view in over 200 ms |
-| Water, trees and grass | Makes the island feel alive | Always, but slow | Water's wave ticks shift in a three-frame cycle, one frame every 800 ms. A tree's leaves lean 1 px to each side in a cycle of four 800 ms steps. About one grass tile in eight has a small tuft that leans 1 px the same way. Each tree and tuft starts at a different point, so they never move in step |
-| Small signs of life | Cute, and shows who is present or idle | Always visible, but tiny | Characters blink every few seconds. The pet wags, hops once when its owner returns and sleeps with a floating "z". Wave is two arm swings in 600 ms, and dance is a side-to-side hop until the player walks |
+| Water, trees and grass | Makes the island feel alive | Always, but slow | Water's wave ticks shift in a three-frame cycle, one frame every 800 ms. A tree's leaves lean 1 px to each side in a cycle of four 800 ms steps. About one grass tile in eight has a small tuft that leans 1 px the same way. Each tree and tuft starts at a different point, so they never move in step. A campfire's flame changes height in the same steps |
+| Small signs of life | Cute, and shows who is present or idle | Always visible, but tiny | Characters blink every few seconds. The pet wags, hops once when its owner returns and sleeps with a floating "z". Characters have no arms, so a wave is two little hops in place in 600 ms, which stay with reduced motion as they are the only sign of it. Dance is a side-to-side hop until the player walks |
 | Rare happy moments | Delight | Rare | A finished request sends a burst of small block-coloured squares from the notice board for 900 ms, and the reward pops out of it. Claiming a plot draws the dashed line around it in 600 ms. When a plot is given up or freed, the line runs back in 300 ms. A golden gift shows a gold sparkle that rises 8 px above my name and fades, 600 ms in all. On joining, the island's tiles rise in a ripple from the middle within 500 ms. Adopting the pet shows three small hearts |
 
 Motion rules:
@@ -466,6 +504,7 @@ Motion rules:
 - Bounce is allowed only in the rare happy moments.
 - Moving things are drawn on their own layer above the ready-made terrain picture, so an animation never forces the whole island to be redrawn.
 - Water, trees and grass move in slow steps of a few frames, not smoothly, and all on the same 800 ms tick, so the terrain picture is drawn again once a step and not once for each of them. This keeps their cost low on phones: idle frames on a huge island stay at 60 a second.
+- The next terrain picture, for the next step or for a view that has moved on, is drawn behind the one on show, 4 ms a frame, and swapped in when it is done. Drawing it all at once took 50 to 150 ms and made a walk stutter on every step of the waves. Only a changed tile, a zoom, or a view that runs off the picture draws it at once.
 - Only things on screen animate, and everything pauses while the game's tab is hidden.
 - With the reduced-motion setting on, water, trees and grass stand still. Hops, drops, the ripple and the burst are replaced by short fades, and a finished request shows a still star instead.
 
@@ -507,6 +546,8 @@ Tools and layout:
 Accessibility:
 
 - A chat log lists the lines the player could hear in this session. It lives in memory only and is cleared on leaving, and screen readers announce new lines.
+- The prompt at the bottom is a status region: screen readers announce a doorbell, a trade offer, a place for a home and what is left to tidy there. Its text changes only when the message does, so walking on does not repeat it.
+- The island's own label names its keys, Shift for climbing included.
 - A speech bubble stays for at least 4 seconds, and longer for long lines.
 - With the device's reduced-motion setting on, bubbles appear without drifting and characters move in plain steps.
 - All buttons and panels are reachable by keyboard and show the double focus ring.
@@ -533,6 +574,7 @@ Screen states:
 | Building on someone's plot | "This is Mika's plot. Ask them for building rights." with the owner's name |
 | All homes taken | "All the homes on this island are taken. The host can free one." |
 | Home on unfit land | "A home needs flat, empty grass, 6 by 6 tiles, all at one height: no water, slopes, trees or building." |
+| A patch nearly fit for a home | "A home could go here. First make the 2 marked tiles flat, empty grass, level with the rest." |
 | Home over someone's plot | "That land is part of someone's plot." |
 | Home next to another | "Homes keep one tile of space between them. Move a step away from the other home." |
 | Chest already open | "Someone opened this chest already." |
@@ -589,7 +631,7 @@ Running it in the homelab:
 Privacy notice, link preview and search:
 
 - A privacy notice at `/privacy/` follows the Swiss Federal Act on Data Protection, in the same form as the notices on fuet.ch. It covers the proxy's request log, country check and 7-day deletion, what the game handles and for how long, the player key, island links, save files and the browser's local storage. It names the operator, and it is linked from the character screen, the start screen and the menu.
-- The page has a title, a description, a canonical link and Open Graph tags for link previews. The preview picture is 1200 by 630 pixels, rendered by `scripts/preview.mjs` and also shown at the top of the README. It is rendered again when the look changes.
+- The page has a title, a description, a canonical link and Open Graph tags for link previews. The preview picture is 1200 by 630 pixels, a still of the island at dusk with five players, kept sparse so it reads at a glance: two on the sofa, two round a campfire, and Jo caught in the middle of a jump off the roof, rendered by `scripts/preview.mjs`. The README shows a 9.6-second loop of the same scene instead, `docs/preview.gif` from the same script with `--gif`: the jump, the dizzy landing and the climb back up the ladder. It loops on a whole number of the water's, trees' and fire's beats, so it has no jump at the seam. Link previews stay a still picture, because most chat apps show no animation there. Both are rendered again when the look changes.
 - There is no sitemap, robots.txt or structured data. The site has two pages, and crawlers may read both.
 
 ## Implementation order

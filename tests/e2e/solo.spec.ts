@@ -74,6 +74,23 @@ test.describe('step 0 and 1: the page and a solo island', () => {
     await p.close();
   });
 
+  test('a step key held down walks on tile after tile without stopping, and the walk ends when it is let go', async ({ browser }) => {
+    const p = await player(browser);
+    await createIsland(p.page);
+    const [x, y] = await nearTile(p.page, { maxDist: 8, free: [[1, 0], [2, 0], [3, 0], [4, 0]] });
+    await walkTo(p.page, x, y);
+    await p.page.locator('#game').focus();
+    await p.page.keyboard.down('d'); // one keydown: the browser's own repeats are not needed
+    await expect.poll(async () => (await me(p.page)).x, { timeout: 3000 }).toBeGreaterThanOrEqual(x + 3);
+    await p.page.keyboard.up('d');
+    await settle(p.page);
+    const stop = (await me(p.page)).x;
+    await p.page.waitForTimeout(400);
+    expect((await me(p.page)).x).toBe(stop);
+    expect(p.errors).toEqual([]);
+    await p.close();
+  });
+
   test('builds, removes and undoes with the mouse', async ({ browser }) => {
     const p = await player(browser);
     const { page } = p;

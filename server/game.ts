@@ -2,11 +2,13 @@
 // each message is parsed, rate limited, stamped with its sender and checked against the rules.
 
 import { createHash, randomBytes, randomInt } from 'node:crypto';
-import { AIR, ASKS, BAG_MAX, item, LIMITS, RARES, REQUESTS, requestMatches, requestOpen, VILLAGERS, WATER, WISHES, type Size } from '../shared/content.ts';
+import { AIR, ASKS, BAG_MAX, item, LIMITS, placeables, RARES, REQUESTS, requestMatches, requestOpen, VILLAGERS, WATER, WISHES, type Size } from '../shared/content.ts';
 import {
-  at, base, canBuildAt, canStep, EXIT, findPath, generate, gridOf, isShared, newRoom, placeDeny, place, plotAt, remove, removeDeny, run, siteDeny, spawnTile, swaps,
+  at, base, canBuildAt, canStep, EXIT, findPath, floors, generate, gridOf, ground, height, inTheWay, isShared, isWater, newRoom, placeDeny, place, plotAt, remove, removeDeny, run,
+  shallow, siteDeny, siteToDo, siteWork, spawnTile, standsAt, stepKind, swaps,
   type Island, type Plot,
 } from '../shared/island.ts';
+import { dayPart, type Part } from '../shared/palette.ts';
 import { parse, type Char, type ClientMsg, type FailReason, type PlayerView, type ServerMsg, type Villager } from '../shared/protocol.ts';
 import { fromSave, toSave } from '../shared/save.ts';
 
@@ -38,6 +40,7 @@ interface Player {
   char: Char;
   x: number;
   y: number;
+  z: number; // the level they stand at: the tile's ground, or a floor up on a roof
   room: number; // -1 on the island, else the plot whose room they are in; x and y are in that grid
   back: [number, number]; // where they stood on the island before going into a room
   sit: boolean;
@@ -48,7 +51,9 @@ interface Player {
   danced?: number; // when they last danced, for dancing together
 }
 
-const near = (p: Player, x: number, y: number) => Math.abs(p.x - x) + Math.abs(p.y - y) === 1;
+/** Beside (x, y), on about the level of its ground: not up on a roof over it. */
+const near = (p: Player, g: Island, x: number, y: number) =>
+  Math.abs(p.x - x) + Math.abs(p.y - y) === 1 && Math.abs(p.z - ground(at(g, x, y)!)) <= 1;
 const SWITCH_REACH = 5; // a switch moves the gates up to this many tiles away, across and along
 
 const hex = (n: number) => randomBytes(n).toString('hex');
@@ -60,6 +65,7 @@ async function fetchJson(url: string): Promise<unknown> {
   return r.json();
 }
 const WEATHER_MS = 15 * 60_000; // Open-Meteo updates current weather every 15 minutes
+const SIT_MS = 60_000; // a player who does nothing for a minute sits down where they stand
 /** A WMO weather code, as the few kinds of weather the island shows. */
 export function weatherKind(code: number): string {
   if (code >= 95) return 'storm';
@@ -108,10 +114,12 @@ export class Lobby {
           p.idle = true;
           g.tellPlayer(p);
         }
+        if (!p.sit && now - p.lastActive >= SIT_MS) g.sitHere(p);
       }
       g.wishes(now);
       g.villagerTick(now);
       if (g.weather && g.players.size && now - g.weather.at >= WEATHER_MS) void g.refreshWeather();
+      g.sunTick(now);
       if (now - g.lastAutosave >= this.cfg.autosaveMs) {
         g.lastAutosave = now;
         const host = [...g.players.values()].find((p) => p.fp === g.hostFp);
@@ -217,7 +225,10 @@ export class Game {
   nextVillager: number;
   offers = new Map<string, { give: string; want: string }>(); // trade offers, by "from>to" player ids
   // the host's city for the weather: kept here only, never sent to anyone but the host, and not saved
-  weather: { city: string; lat: number; lon: number; kind: string; at: number } | null = null;
+  weather: { city: string; lat: number; lon: number; kind: string; at: number; days?: [number, number][] } | null = null;
+  // with sunOn, the time of day follows the sun in that city: only the part of the day is sent, never the times
+  sunOn = false;
+  part: Part | null = null;
   weatherAsked = -1e9; // when the host last looked up a city, to keep lookups rare
 
   constructor(lobby: Lobby, island: Island, hostFp: string) {
@@ -251,7 +262,7 @@ export class Game {
   view(p: Player, to: Player): PlayerView {
     const hidden = p.room >= 0 && to.room !== p.room;
     return {
-      id: p.id, fp: p.fp, ...p.char, x: hidden ? 0 : p.x, y: hidden ? 0 : p.y, sit: hidden ? false : p.sit,
+      id: p.id, fp: p.fp, ...p.char, x: hidden ? 0 : p.x, y: hidden ? 0 : p.y, z: hidden ? 0 : p.z, sit: hidden ? false : p.sit,
       idle: p.idle, host: p.fp === this.hostFp, noBuild: p.noBuild, room: p.room, bag: this.island.bags[p.fp] ?? {},
     };
   }
@@ -269,9 +280,17 @@ export class Game {
     return this.island.plots.find((pl) => pl.owner?.fp === fp);
   }
 
-  occupied(x: number, y: number, room = -1, except?: Player) {
-    for (const p of this.players.values()) if (p !== except && p.room === room && p.x === x && p.y === y) return true;
-    return room < 0 && this.villager?.x === x && this.villager.y === y;
+  /** Someone on (x, y): at level z, or at any level when z is left out. The villager keeps to the ground. */
+  occupied(x: number, y: number, room = -1, except?: Player, z?: number) {
+    for (const p of this.players.values()) if (p !== except && p.room === room && p.x === x && p.y === y && (z === undefined || p.z === z)) return true;
+    return room < 0 && this.villager?.x === x && this.villager.y === y && (z === undefined || z === ground(at(this.island, x, y)!));
+  }
+
+  /** Is someone in the way of a change on (x, y) (see inTheWay)? The villager's tile stays as it is. */
+  inTheWay(room: number, x: number, y: number, k: number | 'thing' | 'all') {
+    if (room < 0 && this.villager?.x === x && this.villager.y === y) return true;
+    const zs = [...this.players.values()].filter((q) => q.room === room && q.x === x && q.y === y).map((q) => q.z);
+    return inTheWay(at(gridOf(this.island, room), x, y)!, zs, k);
   }
 
   /** Saying and typing reach the same room, or 8 tiles on the island. */
@@ -298,7 +317,7 @@ export class Game {
     if ([...this.players.values()].some((p) => sameName(p.char.name, char.name))) return 'name';
     const [x, y] = spawnTile(this.island, (tx, ty) => this.occupied(tx, ty, -1));
     const p: Player = {
-      id: hex(4), conn: s.conn, fp, char, x, y, room: -1, back: [x, y], sit: false, idle: false, noBuild: false,
+      id: hex(4), conn: s.conn, fp, char, x, y, z: ground(at(this.island, x, y)!), room: -1, back: [x, y], sit: false, idle: false, noBuild: false,
       lastActive: this.lobby.now(), undo: [],
     };
     const plot = this.plotOf(fp);
@@ -310,9 +329,9 @@ export class Game {
       type: 'welcome', you: p.id, code: this.code, host: fp === this.hostFp,
       island: { ...this.island, plots: this.publicPlots(), bags: {} },
       players: [...this.players.values()].map((q) => this.view(q, p)),
-      villager: this.villagerView(), weather: this.weather?.kind || null,
+      villager: this.villagerView(), weather: this.weather?.kind || null, sun: this.part,
     });
-    if (fp === this.hostFp && this.weather) this.send(p, { type: 'weather-city', city: this.weather.city });
+    if (fp === this.hostFp && this.weather) this.send(p, { type: 'weather-city', city: this.weather.city, sun: this.sunOn });
     this.each((q) => (q === p ? null : { type: 'joined', player: this.view(p, q) }));
     if (plot) this.broadcast({ type: 'plots', plots: this.publicPlots() });
     return p;
@@ -347,11 +366,19 @@ export class Game {
     const g = gridOf(is, p.room); // the grid the player stands in
     switch (m.type) {
       case 'walk': {
-        const path = findPath(g, [p.x, p.y], [m.x, m.y], { blocked: (x, y) => this.occupied(x, y, p.room, p) });
+        const t = at(g, m.x, m.y);
+        const z = m.z ?? (t ? ground(t) : 0);
+        const path = findPath(g, [p.x, p.y, p.z], [m.x, m.y, z], { blocked: (x, y, k) => this.occupied(x, y, p.room, p, k) });
         if (!path) return this.deny(p, 'blocked', { x: m.x, y: m.y });
-        this.moveTo(p, m.x, m.y, false);
-        const ground = at(g, m.x, m.y)!;
-        if (ground.b[run(ground) - 1] === 'sand') this.petWish(p, { event: 'sand' });
+        // jumps down on the way: each a tumble, as a fall is
+        const jumps = path.filter(([x, y, k], i) => {
+          const [px, py, pk] = i ? path[i - 1] : [p.x, p.y, p.z];
+          return stepKind(at(g, px, py)!, pk, at(g, x, y)!, k) === 'fall';
+        }).length;
+        this.moveTo(p, m.x, m.y, z, false);
+        for (let k = 0; k < jumps; k++) this.progress({ event: 'fall' });
+        if (z !== ground(t!)) this.progress({ event: 'roof' }); // up on a floor over a gap
+        if (t!.b[z === height(t!) ? run(t!) - 1 : z - 1] === 'sand') this.petWish(p, { event: 'sand' });
         if (path.length) this.teleport(p);
         return;
       }
@@ -385,7 +412,7 @@ export class Game {
         const t = at(g, m.x, m.y);
         const shape = t?.i ? item(t.i)?.shape : undefined;
         if (!t?.i || (shape !== 'switch' && shape !== 'chest')) return this.deny(p, 'blocked', { x: m.x, y: m.y });
-        if (!near(p, m.x, m.y)) return this.deny(p, 'far', { x: m.x, y: m.y });
+        if (!near(p, g, m.x, m.y)) return this.deny(p, 'far', { x: m.x, y: m.y });
         if (shape === 'chest') {
           // a little island's chest opens once, for whoever gets there first: a rare item for their bag
           if (t.i !== 'chest') return this.deny(p, 'chest-empty', { x: m.x, y: m.y });
@@ -413,10 +440,11 @@ export class Game {
       }
       case 'sit': {
         const t = at(g, m.x, m.y);
+        if (m.x === p.x && m.y === p.y && !(t?.i && item(t.i)?.seat)) return this.sitHere(p);
         if (!t?.i || !item(t.i)?.seat) return this.deny(p, 'blocked', { x: m.x, y: m.y });
-        if (this.occupied(m.x, m.y, p.room, p)) return this.deny(p, 'seat', { x: m.x, y: m.y });
-        if (!findPath(g, [p.x, p.y], [m.x, m.y], { seat: true })) return this.deny(p, 'blocked', { x: m.x, y: m.y });
-        this.moveTo(p, m.x, m.y, true);
+        if (this.occupied(m.x, m.y, p.room, p, height(t))) return this.deny(p, 'seat', { x: m.x, y: m.y });
+        if (!findPath(g, [p.x, p.y, p.z], [m.x, m.y], { seat: true })) return this.deny(p, 'blocked', { x: m.x, y: m.y });
+        this.moveTo(p, m.x, m.y, height(t), true);
         this.petWish(p, { event: 'sit' });
         if (t.i === 'sofa' && this.sofaFriend(p)) this.progress({ event: 'sofa-together' });
         return;
@@ -425,12 +453,16 @@ export class Game {
       case 'remove': {
         if (!this.mayBuild(p, p.room, m.x, m.y)) return;
         const t = at(g, m.x, m.y)!;
+        const k = m.type === 'place' ? (m.thing === WATER ? 'all' : item(m.thing) ? 'thing' : m.z ?? t.b.length) : m.z ?? (t.i ? 'thing' : t.b.length - 1);
+        if (this.blocked(p, p.room, m.x, m.y, k)) return;
         if (m.type === 'place') {
           const why = placeDeny(g, m.x, m.y, m.thing, m.z);
           if (why) return this.deny(p, why, { x: m.x, y: m.y });
           const lvl = m.z ?? t.b.length, swap = swaps(t, m.thing, lvl), was = t.b[m.thing === WATER ? 0 : lvl - 1];
           if (item(m.thing)?.rare && !this.takeRare(p, p.room, m.x, m.y, m.thing)) return;
+          const mark = this.marked(p.room, m.x, m.y);
           place(g, m.x, m.y, m.thing, m.z);
+          this.tidied(mark, m.x, m.y);
           // turning land into water is undone by putting its block back; painted ground by painting the old one back
           const u = { room: p.room, x: m.x, y: m.y };
           this.pushUndo(p, m.thing === WATER ? { ...u, kind: 'remove', thing: was, z: 0 }
@@ -443,7 +475,9 @@ export class Game {
         const why = removeDeny(g, m.x, m.y, m.z);
         if (why) return this.deny(p, why, { x: m.x, y: m.y });
         const z = m.z ?? (t.i ? undefined : t.b.length - 1);
+        const mark = this.marked(p.room, m.x, m.y);
         const thing = remove(g, m.x, m.y, m.z);
+        this.tidied(mark, m.x, m.y);
         this.giveRare(p, p.room, m.x, m.y, thing);
         this.pushUndo(p, { kind: 'remove', room: p.room, x: m.x, y: m.y, thing, z });
         return this.tileChanged(p, p.room, m.x, m.y);
@@ -451,7 +485,7 @@ export class Game {
       case 'undo': {
         const u = p.undo.pop();
         if (!u) return this.deny(p, 'undo');
-        if (!this.mayBuild(p, u.room, u.x, u.y)) return;
+        if (!this.mayBuild(p, u.room, u.x, u.y) || this.blocked(p, u.room, u.x, u.y, u.kind === 'swap' ? u.z! + 1 : u.z ?? 'thing')) return;
         const ug = gridOf(is, u.room);
         const t = at(ug, u.x, u.y)!;
         if (u.kind === 'swap') {
@@ -476,7 +510,7 @@ export class Game {
         const r = plotAt(is, m.x, m.y);
         const plot = is.plots[r];
         if (!plot?.owner) return this.deny(p, 'door-plot', { x: m.x, y: m.y });
-        if (!near(p, m.x, m.y)) return this.deny(p, 'door-far', { x: m.x, y: m.y });
+        if (!near(p, g, m.x, m.y)) return this.deny(p, 'door-far', { x: m.x, y: m.y });
         // the owner and friends with building rights always come in; the host gets no key
         if (plot.owner.fp === p.fp || plot.friends.includes(p.fp) || plot.room.door === 'open') return this.goIn(p, r);
         if (plot.room.door === 'locked') return this.deny(p, 'room-locked');
@@ -491,7 +525,7 @@ export class Game {
       }
       case 'exit':
         if (p.room < 0) return this.deny(p, 'blocked');
-        if (!near(p, ...EXIT)) return this.deny(p, 'door-far', { x: EXIT[0], y: EXIT[1] });
+        if (!near(p, g, ...EXIT)) return this.deny(p, 'door-far', { x: EXIT[0], y: EXIT[1] });
         return this.goOut(p);
       case 'answer': {
         const ring = this.rings.get(m.id);
@@ -554,6 +588,7 @@ export class Game {
         if (why) return this.deny(p, why);
         is.plots[i] = { x: m.x, y: m.y, friends: [], pet: null, room: newRoom(), owner: { fp: p.fp, name: p.char.name, motto: p.char.motto } };
         this.broadcast({ type: 'plots', plots: this.publicPlots() });
+        this.progress({ event: 'tidy' }); // a patch that was flat already, or tidied before the request was there, counts as tidy
         return this.progress({ event: 'home' });
       }
       case 'rights': {
@@ -638,13 +673,21 @@ export class Game {
       case 'weather': {
         if (!m.city) {
           this.weather = null;
-          this.send(p, { type: 'weather-city', city: '' });
+          this.sunOn = false;
+          this.send(p, { type: 'weather-city', city: '', sun: false });
+          this.sunTick(this.lobby.now());
           return this.broadcast({ type: 'weather', kind: null });
         }
         const now = this.lobby.now();
         if (now - this.weatherAsked < 10_000) return this.deny(p, 'weather-wait');
         this.weatherAsked = now;
         return void this.findCity(p, m.city);
+      }
+      case 'sun': {
+        if (!this.weather) return;
+        this.sunOn = m.on;
+        this.send(p, { type: 'weather-city', city: this.weather.city, sun: m.on });
+        return this.sunTick(this.lobby.now());
       }
     }
   }
@@ -657,7 +700,7 @@ export class Game {
       if (!r || !Number.isFinite(r.latitude) || !Number.isFinite(r.longitude)) return this.deny(p, 'weather-city');
       const city = [r.name, r.country].filter(Boolean).join(', ').slice(0, 80);
       this.weather = { city, lat: r.latitude, lon: r.longitude, kind: '', at: 0 };
-      this.send(p, { type: 'weather-city', city });
+      this.send(p, { type: 'weather-city', city, sun: this.sunOn });
       await this.refreshWeather();
     } catch {
       this.lobby.log('weather lookup failed');
@@ -670,9 +713,15 @@ export class Game {
     if (!w) return;
     w.at = this.lobby.now(); // also while asking, so the tick does not ask twice
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${w.lat.toFixed(2)}&longitude=${w.lon.toFixed(2)}&current=weather_code`;
-      const code = ((await this.lobby.getJson(url)) as { current?: { weather_code?: number } }).current?.weather_code;
+      // with sunrise and sunset of yesterday, today and tomorrow there, as Unix times: for the parts of the day
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${w.lat.toFixed(2)}&longitude=${w.lon.toFixed(2)}&current=weather_code`
+        + '&daily=sunrise,sunset&timezone=auto&timeformat=unixtime&past_days=1&forecast_days=2';
+      const res = (await this.lobby.getJson(url)) as { current?: { weather_code?: number }; daily?: { sunrise?: unknown[]; sunset?: unknown[] } };
+      const code = res.current?.weather_code;
       if (typeof code !== 'number' || this.weather !== w) return;
+      const rise = res.daily?.sunrise ?? [], set = res.daily?.sunset ?? [];
+      w.days = rise.flatMap((r, i): [number, number][] => (typeof r === 'number' && typeof set[i] === 'number' ? [[r * 1000, (set[i] as number) * 1000]] : []));
+      this.sunTick(this.lobby.now());
       const kind = weatherKind(code);
       if (kind === w.kind) return;
       w.kind = kind;
@@ -682,15 +731,27 @@ export class Game {
     }
   }
 
+  /** Tells everyone when the part of the day in the host's city changes, or that it no longer follows it. Every second. */
+  sunTick(now: number) {
+    const days = this.sunOn ? this.weather?.days : undefined;
+    const part = days?.length ? dayPart(now, days) : null;
+    if (part === this.part) return;
+    this.part = part;
+    this.broadcast({ type: 'sun', part });
+  }
+
   /** A move inside a room reaches only that room; the others learn only that someone went through a door. */
-  moveTo(p: Player, x: number, y: number, sit: boolean, through = false) {
+  // fall: their floor went from under them, and they drop to (x, y, z)
+  moveTo(p: Player, x: number, y: number, z: number, sit: boolean, through = false, fall = false) {
     p.x = x;
     p.y = y;
+    p.z = z;
     p.sit = sit;
     this.each((q) => {
-      if (p.room < 0 || q.room === p.room) return { type: 'moved', id: p.id, x, y, sit, room: p.room };
-      return through ? { type: 'moved', id: p.id, x: 0, y: 0, sit: false, room: p.room } : null;
+      if (p.room < 0 || q.room === p.room) return { type: 'moved', id: p.id, x, y, z, sit, room: p.room, ...(fall && { fall }) };
+      return through ? { type: 'moved', id: p.id, x: 0, y: 0, z: 0, sit: false, room: p.room } : null;
     });
+    if (fall) this.progress({ event: 'fall' }); // a tumble, for the request
   }
 
   /** Adds (or takes, with n -1) a rare item to a bag, and tells everyone what that player now holds. */
@@ -730,7 +791,9 @@ export class Game {
     if (!v) {
       if (now < this.nextVillager) return;
       const [x, y] = spawnTile(is, (tx, ty) => this.occupied(tx, ty));
-      const ask = ASKS[Math.floor(Math.random() * ASKS.length)];
+      const can = placeables(this.island.unlocked);
+      const asks = ASKS.filter((a) => !a.when.place || can.includes(a.when.place)); // nothing the island cannot build yet
+      const ask = asks[Math.floor(Math.random() * asks.length)];
       this.villager = { name: VILLAGERS[Math.floor(Math.random() * VILLAGERS.length)], x, y, ask: ask.id, n: 0, movedAt: now };
       return this.broadcast({ type: 'villager', villager: this.villagerView() });
     }
@@ -762,7 +825,8 @@ export class Game {
   /** A walk that ends on a teleporter goes on to the next free one in the same grid, in reading order. */
   teleport(p: Player) {
     const g = gridOf(this.island, p.room);
-    if (at(g, p.x, p.y)?.i !== 'teleporter') return;
+    const t = at(g, p.x, p.y);
+    if (t?.i !== 'teleporter' || p.z !== height(t)) return; // not from up on a roof over one
     const here = p.y * g.w + p.x;
     for (let k = 1; k < g.tiles.length; k++) {
       const i = (here + k) % g.tiles.length;
@@ -770,7 +834,8 @@ export class Game {
       if (g.tiles[i].i !== 'teleporter' || this.occupied(x, y, p.room)) continue;
       p.x = x;
       p.y = y;
-      return this.each((q) => (p.room < 0 || q.room === p.room ? { type: 'moved', id: p.id, x, y, sit: false, room: p.room, jump: true } : null));
+      p.z = height(g.tiles[i]);
+      return this.each((q) => (p.room < 0 || q.room === p.room ? { type: 'moved', id: p.id, x, y, z: p.z, sit: false, room: p.room, jump: true } : null));
     }
   }
 
@@ -782,7 +847,7 @@ export class Game {
     const [x, y] = spawnTile(g, (tx, ty) => this.occupied(tx, ty, r, p), [EXIT[0] + 1, EXIT[1]]);
     p.room = r;
     this.send(p, { type: 'room', room: r, tiles: g.tiles, players: this.inRoom(r).filter((q) => q !== p).map((q) => this.view(q, p)) });
-    this.moveTo(p, x, y, false, true);
+    this.moveTo(p, x, y, ground(at(g, x, y)!), false, true);
     if (this.inRoom(r).length >= 2) this.progress({ event: 'visit' });
   }
 
@@ -790,7 +855,7 @@ export class Game {
   goOut(p: Player) {
     p.room = -1;
     const [x, y] = spawnTile(this.island, (tx, ty) => this.occupied(tx, ty, -1, p), p.back);
-    this.moveTo(p, x, y, false, true);
+    this.moveTo(p, x, y, ground(at(this.island, x, y)!), false, true);
   }
 
   /** Ends a ring at a door, and tells the players in that room. */
@@ -810,7 +875,13 @@ export class Game {
       const owner = is.plots[room >= 0 ? room : plotAt(is, x, y)]?.owner;
       return this.deny(p, 'plot', { x, y, name: owner?.name ?? '' }), false;
     }
-    if (this.occupied(x, y, room)) return this.deny(p, 'occupied', { x, y }), false;
+    return true;
+  }
+
+  /** The change to (x, y) would go where someone is (see inTheWay): refused, and said so. */
+  blocked(p: Player, room: number, x: number, y: number, k: number | 'thing' | 'all') {
+    if (!this.inTheWay(room, x, y, k)) return false;
+    this.deny(p, 'occupied', { x, y });
     return true;
   }
 
@@ -819,8 +890,64 @@ export class Game {
     if (p.undo.length > 20) p.undo.shift();
   }
 
+  /** Tells everyone in sight that a tile changed. */
   tileChanged(p: Player, room: number, x: number, y: number) {
     this.broadcast({ type: 'tile', x, y, room, tile: at(gridOf(this.island, room), x, y)!, by: p.id }, (q) => room < 0 || q.room === room);
+    for (const q of this.players.values()) if (q.room === room && q.x === x && q.y === y) this.settle(q);
+  }
+
+  /** Sits p down on the ground where it stands: on open ground, at a ledge, by the water or round a campfire. Not while swimming. */
+  sitHere(p: Player) {
+    const t = at(gridOf(this.island, p.room), p.x, p.y);
+    if (p.sit || !t || (t.i && item(t.i)?.seat) || !standsAt(t, p.z)) return;
+    this.moveTo(p, p.x, p.y, p.z, true);
+    this.petWish(p, { event: 'sit' });
+    const fire = this.fireside(p);
+    if (fire) {
+      this.progress({ event: 'campfire' });
+      if ([...this.players.values()].some((q) => q !== p && this.fireside(q) === fire)) this.progress({ event: 'campfire-together' });
+    }
+  }
+
+  /**
+   * Someone whose floor went from under them falls: to the floor below, onto a seat there, into the water where a bridge
+   * was, or, with none free, off to the nearest free tile. Falling does them no harm; each browser shows a tumble.
+   */
+  settle(q: Player) {
+    const g = gridOf(this.island, q.room);
+    const t = at(g, q.x, q.y)!;
+    const water = isWater(t) && shallow(g, q.x, q.y);
+    if (q.sit && t.i && item(t.i)?.seat ? q.z === height(t) : standsAt(t, q.z) || (water && q.z === 0)) return;
+    const free = (z: number) => !this.occupied(q.x, q.y, q.room, q, z);
+    const below = floors(t).filter((z) => z < q.z && free(z)).pop();
+    if (below !== undefined) return this.moveTo(q, q.x, q.y, below, false, false, true);
+    if (t.i && item(t.i)?.seat && height(t) < q.z && free(height(t))) return this.moveTo(q, q.x, q.y, height(t), true, false, true);
+    if (water && free(0)) return this.moveTo(q, q.x, q.y, 0, false, false, true);
+    const [x, y] = spawnTile(g, (tx, ty) => this.occupied(tx, ty, q.room, q), [q.x, q.y]);
+    this.moveTo(q, x, y, ground(at(g, x, y)!), false, false, true);
+  }
+
+  /** Is (x, y) a tile marked to tidy where a home could go? Then the square it is marked in, to check again after a change. */
+  marked(room: number, x: number, y: number) {
+    if (room >= 0) return null;
+    const s = siteToDo(this.island, x, y, 6);
+    return s?.work.some(([a, b]) => a === x && b === y) ? s.at : null;
+  }
+
+  /** A marked tile that a change made flat, empty grass counts for the request to tidy a place for a home. */
+  tidied(mark: [number, number] | null, x: number, y: number) {
+    if (mark && !siteWork(this.island, ...mark)?.some(([a, b]) => a === x && b === y)) this.progress({ event: 'tidy' });
+  }
+
+  /** The campfire someone sits beside on the ground, as "x,y" so two can be compared, or null. */
+  fireside(p: Player) {
+    if (!p.sit) return null;
+    const g = gridOf(this.island, p.room);
+    if (item(at(g, p.x, p.y)?.i ?? '')?.seat) return null;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (item(at(g, p.x + dx, p.y + dy)?.i ?? '')?.shape === 'campfire') return `${p.room},${p.x + dx},${p.y + dy}`;
+    }
+    return null;
   }
 
   /** Is someone else sitting on the same (joined) sofa? */

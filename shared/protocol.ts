@@ -4,7 +4,8 @@
 //   create  {key, char, name, size}         start a new island; the sender becomes its host
 //   load    {key, char, save}               start an island from a save file; the sender becomes its host
 //   join    {key, char, code}               join a running island by its code
-//   walk    {x, y}                          walk to a tile (on the island, or in the room the sender is in)
+//   walk    {x, y, z?}                      walk to a tile (on the island, or in the room the sender is in), at level z:
+//                                           up on a roof; none: the tile's ground
 //   sit     {x, y}                          walk to a sofa or bench and sit on it
 //   place   {x, y, thing}                   put a block or item on a tile
 //   remove  {x, y}                          take the top block or item off a tile
@@ -31,9 +32,10 @@
 //   relink  {}                              host only: replace the island link
 //   save    {}                              host only: ask for the save file
 //   weather {city}                          host only: the island's weather follows this city ("" turns it off)
+//   sun     {on}                            host only: the time of day follows the sun in that city, not each player's clock
 //
 // Server → browser. The server stamps the sender on everything it passes on.
-//   welcome {you, code, host, island, players, villager, weather}   the whole island once, without the rooms' contents or anyone's
+//   welcome {you, code, host, island, players, villager, weather, sun}   the whole island once, without the rooms' contents or anyone's
 //                                                 bag (bags come with each player); after that only changes
 //
 //   A room is private to the players in it: only they get its tiles, its tile changes and where everyone in it
@@ -41,8 +43,9 @@
 //   fail    {reason, cap?}                        joining failed or the player was removed; the socket closes
 //   joined  {player} / left {id}
 //   player  {player}                              a player's looks, flags or idle state changed
-//   moved   {id, x, y, sit, room, jump?}          each browser animates the walk itself; room -1 is the island;
-//                                                 jump: on to the next teleporter, not walked
+//   moved   {id, x, y, z, sit, room, jump?, fall?} each browser animates the walk itself; room -1 is the island;
+//                                                 z: the level stood at; jump: on to the next teleporter, not walked;
+//                                                 fall: the floor went from under them, and they tumble down
 //   room    {room, tiles, players}                to a player coming into a room: its tiles and who is where in it
 //   tile    {x, y, room, tile, by}                a tile changed, on the island (room -1) or in a room
 //   ring    {id, name, on}                        to the players in a room: someone rang (on), or the ring is over
@@ -59,10 +62,12 @@
 //   offer   {from, give, want}                    a player offers you a trade
 //   traded  {with, got, gave}                     a trade went through
 //   weather {kind}                                clear, clouds, fog, rain, snow or storm; null when off
-//   weather-city {city}                           to the host only: the city the weather follows ("" when off)
+//   weather-city {city, sun}                      to the host only: the city the weather follows ("" when off), and whether the sun does
+//   sun     {part}                                the part of the day in the host's city; null: each player's own clock
 
 import { COLOURS, HATS, LIMITS, MAX_HOMES, PET_COLOURS, PETS, RARES, SIZES, SKIN_TONES, type Size } from './content.ts';
 import type { DoorMode, Island, Plot, Tile } from './island.ts';
+import type { Part } from './palette.ts';
 
 export interface Char { name: string; skin: number; colour: string; hat: string; motto: string }
 
@@ -71,6 +76,7 @@ export interface PlayerView extends Char {
   fp: string; // key fingerprint on this island, to match plots; differs on every island
   x: number;
   y: number;
+  z: number; // the level they stand at: the tile's ground, or a floor up on a roof
   sit: boolean;
   idle: boolean;
   host: boolean;
@@ -86,7 +92,8 @@ export type ClientMsg =
   | { type: 'create'; key: string; char: Char; name: string; size: Size; seed?: number } // seed: the island the host saw in the preview
   | { type: 'load'; key: string; char: Char; save: unknown }
   | { type: 'join'; key: string; char: Char; code: string }
-  | { type: 'walk' | 'sit' | 'enter' | 'use'; x: number; y: number }
+  | { type: 'walk'; x: number; y: number; z?: number }
+  | { type: 'sit' | 'enter' | 'use'; x: number; y: number }
   // z: the level of the block (none: the top thing); a placed block goes there, in the air if it holds on to a neighbour
   | { type: 'remove'; x: number; y: number; z?: number }
   | { type: 'place'; x: number; y: number; thing: string; z?: number }
@@ -104,14 +111,15 @@ export type ClientMsg =
   | { type: 'hand'; plot: number; id: string }
   | { type: 'offer'; id: string; give: string; want: string }
   | { type: 'deal'; id: string; on: boolean }
-  | { type: 'weather'; city: string };
+  | { type: 'weather'; city: string }
+  | { type: 'sun'; on: boolean };
 
 export type ServerMsg =
-  | { type: 'welcome'; you: string; code: string; host: boolean; island: Island; players: PlayerView[]; villager: Villager | null; weather: string | null }
+  | { type: 'welcome'; you: string; code: string; host: boolean; island: Island; players: PlayerView[]; villager: Villager | null; weather: string | null; sun: Part | null }
   | { type: 'fail'; reason: FailReason; cap?: number; detail?: string }
   | { type: 'joined' | 'player'; player: PlayerView }
   | { type: 'left'; id: string }
-  | { type: 'moved'; id: string; x: number; y: number; sit: boolean; room: number; jump?: boolean } // jump: by teleporter
+  | { type: 'moved'; id: string; x: number; y: number; z: number; sit: boolean; room: number; jump?: boolean; fall?: boolean }
   | { type: 'room'; room: number; tiles: Tile[]; players: PlayerView[] }
   | { type: 'tile'; x: number; y: number; room: number; tile: Tile; by: string }
   | { type: 'ring'; id: string; name: string; on: boolean }
@@ -129,7 +137,8 @@ export type ServerMsg =
   | { type: 'offer'; from: string; give: string; want: string }
   | { type: 'traded'; with: string; got: string; gave: string }
   | { type: 'weather'; kind: string | null }
-  | { type: 'weather-city'; city: string };
+  | { type: 'weather-city'; city: string; sun: boolean }
+  | { type: 'sun'; part: Part | null };
 
 export type FailReason = 'invalid' | 'closed' | 'full' | 'removed' | 'name' | 'save' | 'busy' | 'elsewhere';
 
@@ -165,7 +174,7 @@ const SHAPES: Record<string, Record<string, V>> = {
   create: { key: re(KEY_RE), char: validChar, name: str(LIMITS.islandName, 1), size: oneOf(() => Object.keys(SIZES)), seed: opt(int(0, 2 ** 32 - 1)) },
   load: { key: re(KEY_RE), char: validChar, save: obj },
   join: { key: re(KEY_RE), char: validChar, code: re(CODE_RE) },
-  walk: { x: coord, y: coord },
+  walk: { x: coord, y: coord, z: opt(int(0, LIMITS.stack)) },
   sit: { x: coord, y: coord },
   remove: { x: coord, y: coord, z: level },
   enter: { x: coord, y: coord },
@@ -190,6 +199,7 @@ const SHAPES: Record<string, Record<string, V>> = {
   offer: { id: re(ID_RE), give: oneOf(() => ['', ...RARES()]), want: oneOf(() => ['', ...RARES()]) },
   deal: { id: re(ID_RE), on: bool },
   weather: { city: str(60) },
+  sun: { on: bool },
 };
 
 /**

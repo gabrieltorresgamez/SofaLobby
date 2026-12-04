@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCKS, COLOURS, ITEMS, SKIN_TONES } from '../../shared/content.ts';
-import { CHECKS, contrast, GROUNDS, INK, MIN_CHECKS, night, NIGHT_SIDES, shade } from '../../shared/palette.ts';
+import { CHECKS, clockPart, contrast, dayPart, GROUNDS, INK, MIN_CHECKS, night, NIGHT_SIDES, PARTS, shade, tint, tintOf, WEATHERS } from '../../shared/palette.ts';
 
 describe('palette', () => {
   it.each(CHECKS)('%s (%s) is at its listed contrast %s:1', (_what, hex, listed, against = INK) => {
@@ -24,6 +24,31 @@ describe('palette', () => {
       for (const f of NIGHT_SIDES) expect(contrast(shade(night(b), f), INK), b).toBeGreaterThanOrEqual(2.55);
     }
     expect(night('#ee7b6a')).toBe('#ba656a'); // roof coral: red 78%, green 82%, blue as it was
+  });
+
+  it('keeps every top face at 3:1 or more against the ink at every time of day and in every weather', () => {
+    let low = Infinity;
+    for (const part of PARTS) for (const w of WEATHERS) {
+      const t = tintOf(part, w);
+      for (const b of [...BLOCKS.map((x) => x.colour), '#4a9fd8', '#b9e58c', '#f4f6fb']) {
+        const top = contrast(tint(b, t), INK);
+        low = Math.min(low, top);
+        expect(top, `${b} at ${part} in ${w}`).toBeGreaterThanOrEqual(3);
+        const sides = part === 'day' ? [0.85, 0.72] : NIGHT_SIDES;
+        for (const f of sides) expect(contrast(shade(tint(b, t), f), INK), `${b} side at ${part} in ${w}`).toBeGreaterThanOrEqual(2.45); // lowest: roof coral's side on a rainy night, 2.48
+      }
+    }
+    expect(low).toBeLessThan(3.5); // dusk under clouds is the darkest
+  });
+
+  it('turns the day round by the clock: night 20:00 to 6:00, the golden hour before sunset at 19:15, dusk after it', () => {
+    const at = (h: number, m = 0) => clockPart(new Date(2026, 11, 4, h, m));
+    expect([at(5, 59), at(6), at(8, 59), at(9), at(17, 44), at(17, 45), at(19, 14), at(19, 15), at(19, 59), at(20), at(23), at(0, 30)])
+      .toEqual(['night', 'morning', 'morning', 'day', 'day', 'golden', 'golden', 'dusk', 'dusk', 'night', 'night', 'night']);
+    // by a city's sun: a dusk that runs on past midnight still counts, from the day before
+    const H = 3_600_000, set = 24 * H - 10 * 60_000;
+    expect(dayPart(set + 30 * 60_000, [[4 * H, set], [28 * H, set + 24 * H]])).toBe('dusk');
+    expect(dayPart(12 * H, [])).toBe('night'); // no sun times: night
   });
 
   it('uses only listed colours for content', () => {

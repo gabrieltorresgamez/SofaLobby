@@ -33,6 +33,12 @@ test('sound: a chime when someone joins and blips for chat; the menu switches tu
   const code = await createIsland(a.page); // the click on Create counts as touching the page: sound may start
   const played = () => a.page.evaluate(() => [...(window as any).__sofa.sound.played] as string[]);
   await expect.poll(played).toContain('music');
+  // the music by the player's own clock: one of two lounge pieces by day, a slow one at night
+  const song = () => a.page.evaluate(() => (window as any).__sofa.sound.song as string);
+  await a.page.clock.setFixedTime(new Date(2026, 11, 3, 12));
+  await expect.poll(song).toMatch(/^(lounge|sunny)$/);
+  await a.page.clock.setFixedTime(new Date(2026, 11, 3, 23));
+  await expect.poll(song, { timeout: 8000 }).toBe('night');
   const b = await player(browser, { name: 'Ben' });
   await joinIsland(b.page, code);
   await expect.poll(played).toContain('join');

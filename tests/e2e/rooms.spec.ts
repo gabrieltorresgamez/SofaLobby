@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { createIsland, island, joinIsland, me, pickThing, player, say, settle, tileAt } from './helpers.ts';
+import { createIsland, island, joinIsland, me, pickThing, player, say, settle, tidyPatch, tileAt } from './helpers.ts';
 
 const send = (page: Page, m: object) => page.evaluate((m) => (window as any).__sofa.send(m), m);
 const room = (page: Page) => page.evaluate(() => (window as any).__sofa.room() as number);
@@ -30,6 +30,7 @@ test('a house door leads to its owner\'s room: doorbell, privacy, lock, sending 
   await joinIsland(cleo.page, code);
 
   // Ana makes a home on the first flat patch and builds a wall two wood blocks high with a gap
+  await tidyPatch(ana.page, 0);
   const plot = (await island(ana.page)).plots[0];
   const door: [number, number] = [plot.x + 2, plot.y + 3];
   await send(ana.page, { type: 'claim', x: plot.x, y: plot.y });

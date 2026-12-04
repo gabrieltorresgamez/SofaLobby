@@ -1,10 +1,12 @@
-import { AIR, ASKS, COLOURS, HATS, item, label as thingLabel, LIMITS, PET_COLOURS, PETS, placeables, REQUESTS, requestOpen, SIZES, SKIN_TONES, WISHES, type Size } from '../shared/content.ts';
+import { AIR, ASKS, COLOURS, WATER, HATS, item, label as thingLabel, LIMITS, PET_COLOURS, PETS, placeables, REQUESTS, requestOpen, SIZES, SKIN_TONES, WISHES, type Size } from '../shared/content.ts';
 import {
-  at, boardAt, canBuildAt, findPath, generate, gridOf, height, isWater, laid, placeDeny, plotAt, removeDeny, run, siteNear, type DoorMode, type Island, type Pet, type Plot, type Tile,
+  at, boardAt, canBuildAt, findPath, floors, generate, gridOf, ground, height, inTheWay, isWater, laid, placeDeny, plotAt, removeDeny, run, shallow, siteNear, siteToDo, siteWork,
+  type DoorMode, type Island, type Pet, type Plot, type Tile, type XYZ,
 } from '../shared/island.ts';
+import { clockPart, type Part } from '../shared/palette.ts';
 import { CODE_RE, MAX_LOAD, type Char, type ClientMsg, type PlayerView, type ServerMsg, type Villager } from '../shared/protocol.ts';
 import { advance, besideTile, drawIcon, drawMap, mapTile, newRP, Renderer, snapRP, walkTo, type Anim, type Hit, type RP, type XY } from './render.ts';
-import { play, setSound, sound, unlock } from './sound.ts';
+import { play, setMood, setSound, sound, unlock } from './sound.ts';
 
 // ---------- small helpers ----------
 
@@ -22,11 +24,8 @@ const store = {
   del: (k: string) => localStorage.removeItem(k),
 };
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-/** Night follows each player's own clock, from 20:00 to 6:00. Nothing about it is sent anywhere. */
-const isNight = () => {
-  const h = new Date().getHours();
-  return h >= 20 || h < 6;
-};
+/** The part of the day: the sun in the host's city when the host chose it, else this player's own clock, which is never sent. */
+const partNow = (): Part => S.sun ?? clockPart(new Date());
 
 /** A secret key made on this device on first start and kept. Plots are tied to it. */
 function playerKey(): string {
@@ -59,10 +58,11 @@ const S = {
   cursor: null as XY | null,
   hover: null as Aims | null, // what the mouse points at, for each tool
   kbLevel: null as number | null, // the keyboard cursor's height, after Page Up or Page Down; none: the top of the stack
-  crossed: null as { x: number; y: number; until: number } | null,
+  crossed: null as { x: number; y: number; z?: number; until: number } | null,
   anims: [] as Anim[],
   claim: null as { plot: number; t0: number } | null,
   site: null as [number, number] | null, // where I could make a home, shown while I have none
+  todo: null as { at: XY; work: XY[] } | null, // or else a patch near me that nearly could be one, and what is left to do on it
   burst: null as { t0: number } | null,
   hearts: null as { id: string; t0: number } | null,
   gift: null as { t0: number } | null, // a gold sparkle over me when a rare item arrives
@@ -70,9 +70,13 @@ const S = {
   joinT0: -1e9,
   muted: new Set<string>(),
   whisperTo: '',
-  pending: null as XY | null,
+  pending: null as XYZ | null, // where my last keyboard step goes, before the server says so
   pan: { x: 0, y: 0 },
   panFrom: null as { x: number; y: number; t0: number } | null,
+  // the height the view follows: held through my own fall, so the tumble shows, then a glide down to where I landed
+  viewZ: { z: 0, held: false, from: 0, t0: -1e9 },
+  siteT0: -1e9, // when the square for a home appeared, for its fade
+
   zoom: phone ? 5 : 3,
   zoomFrom: null as { tw: number; t0: number } | null,
   lastJoin: null as ClientMsg | null,
@@ -81,6 +85,7 @@ const S = {
   hint: -1,
   typingSent: false,
   lastStep: 0,
+  held: null as { key: string; dir: XY; high: boolean } | null, // a step key held down: the frame loop walks on
   kbCursor: false, // the tile cursor shows once the keyboard moves it
   focus: 0, // how far above the middle the character is drawn, to stay clear of the open chat
   rings: [] as { id: string; name: string }[], // players ringing at the door of the room I am in
@@ -91,6 +96,8 @@ const S = {
   offers: [] as { from: string; give: string; want: string }[], // trades other players offer me
   weather: null as string | null, // clear, clouds, fog, rain, snow or storm, when the host turned it on
   city: '', // the host only: the city the weather follows
+  sunCity: false, // the host only: the time of day follows the sun there
+  sun: null as Part | null, // the part of the day in the host's city, when it follows the sun there
   rot: 0, // quarter turns of the view, on the island
 };
 
@@ -155,7 +162,9 @@ function turn(d: number) {
   S.enterT0 = performance.now(); // a short fade, as through a door
   R.dirty = true;
 }
-const nextTo = (a: { x: number; y: number }, [x, y]: XY) => Math.abs(a.x - x) + Math.abs(a.y - y) === 1;
+/** Beside (x, y), on about the level of its ground: not up on a roof over it. */
+const nextTo = (a: { x: number; y: number; z: number }, [x, y]: XY) =>
+  Math.abs(a.x - x) + Math.abs(a.y - y) === 1 && Math.abs(a.z - ground(at(grid(), x, y)!)) <= 1;
 const char = (): Char | null => store.get<Char>('sofa.char');
 
 // ---------- screens and states ----------
@@ -257,7 +266,7 @@ function formChar(): Char {
 
 function previewChar() {
   const c = formChar();
-  drawIcon($<HTMLCanvasElement>('char-preview'), { char: { ...c, name: c.name || ' ', id: 'preview', fp: '', x: 0, y: 0, sit: false, idle: false, host: false, noBuild: false, room: -1, bag: {} } });
+  drawIcon($<HTMLCanvasElement>('char-preview'), { char: { ...c, name: c.name || ' ', id: 'preview', fp: '', x: 0, y: 0, z: 0, sit: false, idle: false, host: false, noBuild: false, room: -1, bag: {} } });
 }
 
 function openChar(then: () => void) {
@@ -283,7 +292,7 @@ $('char-form').addEventListener('submit', (e) => {
 function renderStart() {
   const c = char()!;
   $('start-name').textContent = c.name;
-  drawIcon($<HTMLCanvasElement>('start-me'), { char: { ...c, id: 'me', fp: '', x: 0, y: 0, sit: false, idle: false, host: false, noBuild: false, room: -1, bag: {} } });
+  drawIcon($<HTMLCanvasElement>('start-me'), { char: { ...c, id: 'me', fp: '', x: 0, y: 0, z: 0, sit: false, idle: false, host: false, noBuild: false, room: -1, bag: {} } });
   const auto = store.get<{ save: { island: { name: string } }; at: number }>('sofa.autosave');
   $('continue').hidden = !auto;
   if (auto) $('continue').textContent = `Continue "${auto.save.island.name}" from the autosave`;
@@ -408,6 +417,7 @@ function onMessage(m: ServerMsg) {
       S.offers = [];
       S.through = null;
       S.weather = m.weather;
+      S.sun = m.sun;
       S.city = '';
       setVillager(m.villager, now);
       if (S.zoomOutside !== null) [S.zoom, S.zoomOutside] = [S.zoomOutside, null];
@@ -454,7 +464,11 @@ function onMessage(m: ServerMsg) {
       break;
     case 'weather-city':
       S.city = m.city;
+      S.sunCity = m.sun;
       renderWeather();
+      break;
+    case 'sun':
+      S.sun = m.part;
       break;
     case 'villager':
       setVillager(m.villager, now);
@@ -502,7 +516,7 @@ function onMessage(m: ServerMsg) {
     }
     case 'player': {
       const rp = S.players.get(m.player.id);
-      if (rp) rp.v = { ...m.player, x: rp.v.x, y: rp.v.y, sit: rp.v.sit, room: rp.v.room };
+      if (rp) rp.v = { ...m.player, x: rp.v.x, y: rp.v.y, z: rp.v.z, sit: rp.v.sit, room: rp.v.room };
       if (m.player.id === S.me) renderHud(); // my bag shows in the build drawer
       else renderPlayers();
       break;
@@ -511,8 +525,8 @@ function onMessage(m: ServerMsg) {
       const rp = S.players.get(m.id);
       if (!rp || !is) break;
       const changed = rp.v.room !== m.room;
-      if (!changed && m.room === myRoom()) walkTo(rp, grid(), m.x, m.y, m.sit, now, m.jump);
-      Object.assign(rp.v, { x: m.x, y: m.y, sit: m.sit, room: m.room });
+      if (!changed && m.room === myRoom()) walkTo(rp, grid(), m.x, m.y, m.z, m.sit, now, m.jump ? 'jump' : m.fall ? 'fall' : undefined);
+      Object.assign(rp.v, { x: m.x, y: m.y, z: m.z, sit: m.sit, room: m.room });
       if ($<HTMLDialogElement>('menu').open) renderMap();
       // someone out of sight, or going through a door, is put straight on their tile
       if (changed || m.room !== myRoom()) snapRP(rp, gridOf(is, m.room));
@@ -532,7 +546,7 @@ function onMessage(m: ServerMsg) {
       for (const v of m.players) {
         const rp = S.players.get(v.id);
         if (!rp) continue;
-        Object.assign(rp.v, { x: v.x, y: v.y, sit: v.sit, room: v.room });
+        Object.assign(rp.v, { x: v.x, y: v.y, z: v.z, sit: v.sit, room: v.room });
         snapRP(rp, gridOf(is, m.room));
       }
       break;
@@ -549,6 +563,7 @@ function onMessage(m: ServerMsg) {
       }
       R.dirty = true;
       if (m.by === S.me && S.hint === 2 && anim?.kind === 'place') setHint(3);
+      if (m.room < 0 && S.todo) updatePrompt(); // a tile tidied on the patch I could make my home
       break;
     }
     case 'chat': {
@@ -671,6 +686,27 @@ function tileAnim(old: Tile, now_: Tile, x: number, y: number, t0: number): Anim
   return null;
 }
 
+/**
+ * A pet sits when its owner sits: up beside them on the same sofa or bench when that seat is free, with a hop, or else
+ * where it is. It gets down again if someone comes to sit there.
+ */
+function sitPets(now: number) {
+  const all = [...S.players.values()];
+  for (const rp of all) {
+    const p = rp.pet;
+    if (!p) continue;
+    p.sit = rp.v.sit && !rp.path.length;
+    if (!p.sit) continue;
+    const g = gridOf(S.island!, rp.v.room);
+    const free = (x: number, y: number) => !all.some((q) => q.v.room === rp.v.room && q.v.x === x && q.v.y === y);
+    const seat = (x: number, y: number) => { const t = at(g, x, y); return !!t?.i && !!item(t.i)?.seat && free(x, y); };
+    if (seat(p.tx, p.ty)) continue;
+    const by = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as XY[]).map(([dx, dy]): XY => [rp.v.x + dx, rp.v.y + dy]).find(([x, y]) => seat(x, y) && height(at(g, x, y)!) === height(at(g, rp.v.x, rp.v.y)!));
+    if (by) Object.assign(p, { tx: by[0], ty: by[1], hopT0: now });
+    else if (!free(p.tx, p.ty)) [p.tx, p.ty] = besideTile(g, rp.v.x, rp.v.y);
+  }
+}
+
 /** Pets follow their owner; an owner who returns gets a hop. */
 function syncPets(now: number, arrived?: RP) {
   const is = S.island!;
@@ -726,6 +762,7 @@ const DENY: Record<string, string> = {
   air: 'A block in the air holds on to another: build it beside, above or below one.',
   low: 'There is not enough room under the overhang. Things need two blocks of space, a tree three.',
   hang: 'Things stand on the ground, not on top of an overhang.',
+  lean: 'A ladder leans on something: put it beside a wall or a block at least two levels high.',
 };
 
 function onDeny(reason: string, x?: number, y?: number, name?: string) {
@@ -763,8 +800,8 @@ function wentThrough(now: number) {
   renderHud();
 }
 
-function crossed(x: number, y: number) {
-  S.crossed = { x, y, until: performance.now() + 700 };
+function crossed(x: number, y: number, z?: number) {
+  S.crossed = { x, y, z, until: performance.now() + 700 };
 }
 
 function download(save: unknown) {
@@ -871,23 +908,30 @@ function updatePrompt() {
   const b = $<HTMLButtonElement>('prompt-btn');
   const no = $<HTMLButtonElement>('prompt-no');
   if (!is || !m) return;
+  // the prompt is a status region: text is set only when it changes, so a screen reader reads it once, not on every tile
+  const put = (el: HTMLElement, t: string) => { if (el.textContent !== t) el.textContent = t; };
   const ring = S.rings[0];
   const offer = S.offers[0];
-  const site = S.site = m.v.room < 0 && myPlot() < 0 ? siteNear(is, m.v.x, m.v.y) : null;
-  $('prompt').hidden = !ring && !offer && !site;
+  const homeless = m.v.room < 0 && myPlot() < 0 && is.plots.some((p) => !p.owner);
+  const site = homeless ? siteNear(is, m.v.x, m.v.y) : null;
+  if (site && !S.site) S.siteT0 = performance.now();
+  S.site = site;
+  const todo = S.todo = homeless && !site ? siteToDo(is, m.v.x, m.v.y, 6) : null;
+  $('prompt').hidden = !ring && !offer && !site && !todo;
   no.hidden = !ring && !offer;
-  no.textContent = offer && !ring ? 'Turn down' : 'Not now';
-  $('prompt-text').hidden = !offer || !!ring;
+  put(no, offer && !ring ? 'Turn down' : 'Not now');
+  b.hidden = !ring && !offer && !site; // a patch with work left to do only says what
+  $('prompt-text').hidden = ring || offer ? !offer || !!ring : !todo || !!site;
   if (ring) {
-    b.textContent = `Let ${ring.name} in`;
+    put(b, `Let ${ring.name} in`);
     b.onclick = () => send({ type: 'answer', id: ring.id, on: true });
     no.onclick = () => send({ type: 'answer', id: ring.id, on: false });
   } else if (offer) {
     const name = S.players.get(offer.from)?.v.name ?? 'Someone';
     const a = (n: string) => `a ${thingLabel(n).toLowerCase()}`;
-    $('prompt-text').textContent = offer.give && offer.want ? `${name} offers ${a(offer.give)} for your ${thingLabel(offer.want).toLowerCase()}.`
-      : offer.give ? `${name} would like to give you ${a(offer.give)}.` : `${name} asks you for your ${thingLabel(offer.want).toLowerCase()}.`;
-    b.textContent = offer.give && !offer.want ? 'Thank you' : 'Accept';
+    put($('prompt-text'), offer.give && offer.want ? `${name} offers ${a(offer.give)} for your ${thingLabel(offer.want).toLowerCase()}.`
+      : offer.give ? `${name} would like to give you ${a(offer.give)}.` : `${name} asks you for your ${thingLabel(offer.want).toLowerCase()}.`);
+    put(b, offer.give && !offer.want ? 'Thank you' : 'Accept');
     const answer = (on: boolean) => () => {
       S.offers.shift();
       send({ type: 'deal', id: offer.from, on });
@@ -896,8 +940,11 @@ function updatePrompt() {
     b.onclick = answer(true);
     no.onclick = answer(false);
   } else if (site) {
-    b.textContent = 'Make your home here';
+    put(b, 'Make your home here');
     b.onclick = () => send({ type: 'claim', x: site[0], y: site[1] });
+  } else if (todo) {
+    const n = todo.work.length;
+    put($('prompt-text'), `A home could go here. First make the ${n === 1 ? 'marked tile' : `${n} marked tiles`} flat, empty grass, level with the rest.`);
   }
 }
 
@@ -918,6 +965,7 @@ function closeChat() {
 }
 $('chat-btn').onclick = () => ($('chat').hidden ? openChat() : closeChat());
 $('chat-close').onclick = closeChat;
+$('sit').onclick = () => sitDown();
 $('wave').onclick = () => send({ type: 'act', kind: 'wave' });
 $('dance').onclick = () => send({ type: 'act', kind: 'dance' });
 $('whisper-off').onclick = () => setWhisper('');
@@ -1058,7 +1106,10 @@ function renderWeather() {
     : S.host && S.city ? `${word}, as in ${S.city} right now.` : `${word}: the island has the weather of a real place right now.`;
   $('weather-credits').hidden = !S.weather && !S.city;
   $('weather-off').hidden = !S.city;
+  $('sun-row').hidden = !S.city;
+  $<HTMLInputElement>('sun-city').checked = S.sunCity;
 }
+$('sun-city').onchange = () => send({ type: 'sun', on: $<HTMLInputElement>('sun-city').checked });
 $('weather-form').onsubmit = (e) => {
   e.preventDefault();
   const city = $<HTMLInputElement>('weather-city').value.trim();
@@ -1335,13 +1386,13 @@ function tap(sx: number, sy: number, secondary: boolean) {
   const h = R.pick(viewGrid(), sx, sy);
   if (!h) return;
   const a = aims(h), tool = secondary ? 'remove' : S.tool;
-  const aim = tool === 'build' ? a.build : tool === 'remove' ? a.remove : { at: a.tile };
+  const aim = tool === 'build' ? a.build : tool === 'remove' ? a.remove : a.walk;
   if (aim) act(aim.at, tool, aim.z);
 }
 
 /** A tile and a level: where a block goes (build), or which block comes off (remove). No level: the top. */
 type Aim = { at: XY; z?: number };
-type Aims = { tile: XY; build: Aim | null; remove: Aim };
+type Aims = { tile: XY; walk: Aim; build: Aim | null; remove: Aim };
 /**
  * What a hit means for each tool. A gap splits a stack into parts, and a tap works on the part it hits, as a tap on a
  * stack always did: build on its top, remove its top block. A side builds beside it only where that is in the air.
@@ -1350,14 +1401,16 @@ function aims(h: Hit): Aims {
   const g = grid(), w = g.w;
   const tile = toWorld(w, [h.x, h.y]);
   const t = at(g, ...tile)!;
-  if (h.face === 'item') return { tile, build: { at: tile, z: height(t) }, remove: { at: tile } };
+  if (h.face === 'item') return { tile, walk: { at: tile }, build: { at: tile, z: height(t) }, remove: { at: tile } };
   let top = h.k; // the top block of the part that was hit
   while (top >= 0 && top + 1 < t.b.length && t.b[top + 1] !== AIR) top++;
   const side: XY | null = h.face === 'left' ? [h.x, h.y + 1] : h.face === 'right' ? [h.x + 1, h.y] : null;
   const beside = side && side[0] < w && side[1] < w ? toWorld(w, side) : null;
   const n = beside && at(g, ...beside);
   const air = !!n && !isWater(n) && h.k > 0 && (n.b[h.k - 1] ?? AIR) === AIR;
-  return { tile, build: air ? { at: beside!, z: h.k } : { at: tile, z: top + 1 }, remove: h.k < 0 ? { at: tile } : { at: tile, z: top } };
+  // walking goes onto the part that was hit: up on a roof, or the ground
+  const walk = { at: tile, ...(top >= run(t) && { z: top + 1 }) };
+  return { tile, walk, build: air ? { at: beside!, z: h.k } : { at: tile, z: top + 1 }, remove: h.k < 0 ? { at: tile } : { at: tile, z: top } };
 }
 
 /** The keyboard cursor's aim: Page Up and Page Down move it up and down; a block comes off from just under it. */
@@ -1367,8 +1420,9 @@ function kbAim(tool: Tool): Aim | null {
   return { at: S.cursor, z: tool === 'build' ? S.kbLevel : S.kbLevel - 1 };
 }
 
-const taken = (m: RP) => (tx: number, ty: number) => here().some((q) => q !== m && q.v.x === tx && q.v.y === ty)
-  || (myRoom() < 0 && S.villager?.info.x === tx && S.villager.info.y === ty);
+/** Someone else at (x, y) at level z, or the villager on its ground. */
+const taken = (m: RP) => (tx: number, ty: number, tz: number) => here().some((q) => q !== m && q.v.x === tx && q.v.y === ty && q.v.z === tz)
+  || (myRoom() < 0 && S.villager?.info.x === tx && S.villager.info.y === ty && tz === ground(at(grid(), tx, ty)!));
 const villagerHere = () => (S.villager && myRoom() < 0 ? [S.villager.rp] : []);
 
 /** The visiting villager: drawn like a character, white with a coral scarf, walking where the server says. */
@@ -1379,17 +1433,18 @@ function setVillager(info: Villager | null, now: number) {
   }
   const v: PlayerView = {
     id: 'villager', fp: '', name: info.name, skin: 1, colour: 'white', hat: 'scarf', motto: '', x: info.x, y: info.y,
-    sit: false, idle: false, host: false, noBuild: true, room: -1, bag: {},
+    z: ground(at(S.island!, info.x, info.y)!), sit: false, idle: false, host: false, noBuild: true, room: -1, bag: {},
   };
   if (!S.villager || S.villager.info.name !== info.name) S.villager = { info, rp: newRP(v, S.island!, now, true) };
   else {
-    if (info.x !== S.villager.info.x || info.y !== S.villager.info.y) walkTo(S.villager.rp, S.island!, info.x, info.y, false, now);
+    const z = ground(at(S.island!, info.x, info.y)!);
+    if (info.x !== S.villager.info.x || info.y !== S.villager.info.y) walkTo(S.villager.rp, S.island!, info.x, info.y, z, false, now);
     S.villager.info = info;
-    Object.assign(S.villager.rp.v, { x: info.x, y: info.y });
+    Object.assign(S.villager.rp.v, { x: info.x, y: info.y, z });
   }
 }
 
-/** Does the tapped tile ask for walking, sitting, a door, the notice board, placing or removing? */
+/** Does the tapped tile ask for walking, sitting, a door, the notice board, placing or removing? z: the level (see Aim). */
 function act([x, y]: XY, tool: Tool, z?: number) {
   const is = S.island!;
   const g = grid();
@@ -1400,16 +1455,20 @@ function act([x, y]: XY, tool: Tool, z?: number) {
   if (tool === 'build') return send({ type: 'place', x, y, thing: S.selected, ...(z !== undefined && { z }) });
   if (tool === 'remove') return send({ type: 'remove', x, y, ...(z !== undefined && { z }) });
   const t = at(g, x, y)!;
-  if (t.i === 'board') return openBoard();
-  if (t.i && item(t.i)?.seat) return send({ type: 'sit', x, y });
-  if (t.i === 'door' || t.i === 'exit') return toDoor(m, [x, y]);
-  if (usable(t.i)) return walkUp(m, [x, y]);
-  if (!findPath(g, [m.v.x, m.v.y], [x, y], { blocked: taken(m) })) {
-    crossed(x, y);
+  const lvl = z ?? ground(t);
+  // the things on the ground: not when the tap was on a roof over them
+  if (lvl === ground(t)) {
+    if (t.i === 'board') return openBoard();
+    if (t.i && item(t.i)?.seat) return send({ type: 'sit', x, y });
+    if (t.i === 'door' || t.i === 'exit') return toDoor(m, [x, y]);
+    if (usable(t.i)) return walkUp(m, [x, y]);
+  }
+  if (!findPath(g, [m.v.x, m.v.y, m.v.z], [x, y, lvl], { blocked: taken(m) })) {
+    crossed(x, y, lvl);
     R.motions.push('way-blocked');
     return;
   }
-  send({ type: 'walk', x, y });
+  send({ type: 'walk', x, y, z: lvl });
 }
 
 /** Walks up to a door, then goes through it: into its plot's room, or out of the room by its way out. */
@@ -1426,9 +1485,9 @@ function toDoor(m: RP, door: XY) {
 function walkUp(m: RP, door: XY) {
   const g = grid();
   if (nextTo(m.v, door)) return use(door);
-  let best: XY[] | null = null;
+  let best: XYZ[] | null = null;
   for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const path = findPath(g, [m.v.x, m.v.y], [door[0] + dx, door[1] + dy], { blocked: taken(m) });
+    const path = findPath(g, [m.v.x, m.v.y, m.v.z], [door[0] + dx, door[1] + dy], { blocked: taken(m) });
     if (path?.length && (!best || path.length < best.length)) best = path;
   }
   if (!best) {
@@ -1436,9 +1495,9 @@ function walkUp(m: RP, door: XY) {
     R.motions.push('way-blocked');
     return;
   }
-  const [x, y] = best[best.length - 1];
+  const [x, y, z] = best[best.length - 1];
   S.through = door;
-  send({ type: 'walk', x, y });
+  send({ type: 'walk', x, y, z });
 }
 
 /** A switch to flip or a chest to open: used from the tile beside it. */
@@ -1500,7 +1559,10 @@ document.addEventListener('keydown', (e) => {
       S.kbCursor = true;
       return;
     }
-    return step(m, dir);
+    // held down, the frame loop keeps walking (see frame), so the key's own repeats are not needed
+    if (e.repeat) return;
+    S.held = { key: k, dir, high: e.shiftKey };
+    return step(m, dir, e.shiftKey);
   }
   if (S.tool !== 'walk' && S.cursor) {
     S.kbCursor = true;
@@ -1519,21 +1581,33 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-function step(m: RP, [dx, dy]: XY) {
+/**
+ * One step by the keyboard, onto the floor beside that is nearest in level: the ground, a roof a level up, or a jump down
+ * when nothing nearer can be reached. With Shift, the highest instead: up a ladder onto a roof, or over an arch.
+ */
+addEventListener('keyup', (e) => {
+  if (S.held?.key === e.key.toLowerCase()) S.held = null;
+});
+addEventListener('blur', () => (S.held = null));
+
+function step(m: RP, [dx, dy]: XY, high = false) {
   const now = performance.now();
   if (now - S.lastStep < 110) return;
   S.lastStep = now;
   S.through = null;
-  const from = S.pending ?? [m.v.x, m.v.y];
-  const to: XY = [from[0] + dx, from[1] + dy];
+  const from = S.pending ?? [m.v.x, m.v.y, m.v.z];
   const g = grid();
-  const a = at(g, ...from), b = at(g, ...to);
-  if (!a || !b || !findPath(g, from, to)) {
-    crossed(...to);
-    return;
+  const [x, y] = [from[0] + dx, from[1] + dy];
+  const b = at(g, x, y);
+  const levels = b ? [...floors(b), ...(isWater(b) && shallow(g, x, y) ? [0] : [])] : [];
+  const ok = levels.filter((z) => findPath(g, from, [x, y, z])?.length === 1).sort((p, q) => Math.abs(p - from[2]) - Math.abs(q - from[2]));
+  const z = high ? Math.max(...ok) : ok[0];
+  if (!ok.length) {
+    crossed(x, y);
+    return false; // blocked: a held key stops here, so the mark shows once
   }
-  S.pending = to;
-  send({ type: 'walk', x: to[0], y: to[1] });
+  S.pending = [x, y, z];
+  send({ type: 'walk', x, y, z });
 }
 
 /** F: sit on a seat next to the character, go through a door next to it, or read the notice board. */
@@ -1547,7 +1621,13 @@ function useNearby(m: RP) {
     if ((t?.i === 'door' || t?.i === 'exit') && (dx || dy)) return toDoor(m, [x, y]);
     if (usable(t?.i) && (dx || dy)) return use([x, y]);
   }
-  toast('Stand next to a sofa, bench, door, switch, chest or the notice board, then press F.');
+  sitDown(); // nothing to use here: sit down where it stands
+}
+
+/** Sits down on the ground where I stand: any walk stands me up again. */
+function sitDown() {
+  const m = me();
+  if (m && !m.v.sit) send({ type: 'sit', x: m.v.x, y: m.v.y });
 }
 
 // ---------- the frame loop ----------
@@ -1565,7 +1645,7 @@ function drawBackdrop(now: number, reduced: boolean) {
   R.cam = { x: c + Math.cos(t) * 5, y: c + Math.sin(t) * 5 };
   R.draw({
     island: backdrop, inside: false, enterT0: -1e9, players: [], me: undefined, now, reduced, ring: null, crossed: null, anims: [],
-    claim: null, burst: null, hearts: null, gift: null, freed: null, joinT0: -1e9, pets: new Map(), night: isNight(), weather: null,
+    claim: null, burst: null, hearts: null, gift: null, freed: null, joinT0: -1e9, pets: new Map(), part: clockPart(new Date()), weather: null,
   });
 }
 
@@ -1584,7 +1664,17 @@ function frame() {
   const now = performance.now();
   const reduced = reducedMotion.matches;
   const g = grid();
-  for (const rp of S.players.values()) advance(rp, gridOf(is, rp.v.room), now, reduced);
+  for (const rp of S.players.values()) {
+    // a fall nearby: a slide whistle down and a bump. Only in the same place, and within hearing on the island
+    const m = me();
+    const near = m && rp.v.room === m.v.room && (rp.v.room >= 0 || Math.max(Math.abs(rp.fx - m.fx), Math.abs(rp.fy - m.fy)) <= LIMITS.hearing);
+    if (advance(rp, gridOf(is, rp.v.room), now, reduced)) {
+      R.motions.push(reduced ? 'fall-still' : 'fall-tumble');
+      if (near) play('fall', rp.path[0]?.air ?? 400);
+    }
+  }
+  sitPets(now);
+  setMood(myRoom() >= 0 ? 'room' : partNow() === 'night' ? 'night' : 'day');
   if (S.villager) advance(S.villager.rp, is, now, reduced);
   S.leaving = S.leaving.filter((rp) => now - rp.leaveT0! < 200);
   S.anims = S.anims.filter((a) => {
@@ -1619,12 +1709,27 @@ function frame() {
   const m = me();
   // the walk up to a door has ended: go through it
   if (S.through && m && !m.path.length && nextTo(m.v, S.through)) use(S.through);
+  // a step key held down: the next step goes out just before this one ends, so the walk does not stop between tiles
+  if (S.held && m && !S.pending && m.path.reduce((t, s) => t + s.ms!, 0) - (now - m.stepT0) < 80) {
+    if (!$('chat').hidden || document.querySelector('dialog[open]') || step(m, S.held.dir, S.held.high) === false) S.held = null;
+  }
   const d = S.focus / (R.tw / 2);
   // the view follows the character on the island; a room, which fits the screen, stays centred
   const [cx, cy] = myRoom() >= 0 ? [(g.w - 1) / 2 - 0.5, (g.w - 1) / 2 - 0.5] : m ? [m.fx, m.fy] : [0, 0];
   const [vcx, vcy] = toView(g.w, [cx, cy]);
-  // up a tall build the view climbs along: one block up is 1.2 tiles of screen depth, split over x and y
-  const up = myRoom() < 0 && m ? 0.6 * Math.max(0, m.fz - 1) : 0;
+  // up a tall build the view climbs along: one block up is 1.2 tiles of screen depth, split over x and y. Through my own
+  // fall it holds still, so I see myself tumble, and from the landing it glides there in 250 ms, as it glides back after a pan
+  const vz = S.viewZ;
+  if (m) {
+    const air = m.path[0]?.how === 'fall' && !!m.land && now < m.land.t0;
+    if (air) vz.held = true;
+    else {
+      if (vz.held) Object.assign(vz, { held: false, from: vz.z, t0: now });
+      const k = Math.min(1, (now - vz.t0) / (reduced ? 1 : 250));
+      vz.z = vz.from + (m.fz - vz.from) * (1 - (1 - k) ** 4);
+    }
+  }
+  const up = myRoom() < 0 && m ? 0.6 * Math.max(0, vz.z - 1) : 0;
   if (m) R.cam = { x: vcx + S.pan.x - d - up, y: vcy + S.pan.y - d - up };
   let ring: { x: number; y: number; bad: boolean; z: number; air: boolean } | null = null;
   const build = S.tool === 'build';
@@ -1632,7 +1737,9 @@ function frame() {
   if (aim && m) {
     const { at: [x, y], z } = aim;
     const t = at(g, x, y)!;
-    const occupied = here().some((q) => q.v.x === x && q.v.y === y);
+    const zs = here().filter((q) => q.v.x === x && q.v.y === y).map((q) => q.v.z);
+    if (myRoom() < 0 && S.villager?.info.x === x && S.villager.info.y === y) zs.push(...floors(t), height(t)); // its tile stays
+    const occupied = inTheWay(t, zs, build ? (S.selected === WATER ? 'all' : item(S.selected) ? 'thing' : z ?? t.b.length) : z ?? (t.i ? 'thing' : t.b.length - 1));
     const rights = canBuildAt(is, x, y, m.v.fp, m.v.room);
     const bad = build
       ? !!(placeDeny(g, x, y, S.selected, z) || occupied || !rights)
@@ -1653,10 +1760,13 @@ function frame() {
     players: [...here(), ...villagerHere(), ...S.leaving.filter((p) => p.v.room === myRoom())].map(inView), me: m && inView(m), now, reduced,
     ring, crossed: S.crossed && v(S.crossed), anims: S.anims.map(v), claim: S.claim, burst: S.burst, hearts: S.hearts, joinT0: S.joinT0,
     site: S.site && myRoom() < 0 ? viewSquare(is.w, S.site[0], S.site[1]) : null,
+    foot: ((a: XY, b: XY): XY => [a[0] - b[0], a[1] - b[1]])(toView(g.w, [0, 1]), toView(g.w, [0, 0])), // beds run along the island's +y
+    siteIn: reduced ? Math.min(1, (now - S.siteT0) / 150) : 1 - (1 - Math.min(1, (now - S.siteT0) / 150)) ** 4, // its fade in
+    todo: S.todo && myRoom() < 0 ? { at: viewSquare(is.w, S.todo.at[0], S.todo.at[1]), work: S.todo.work.map((p) => toView(is.w, p, turns())) } : null,
     gift: S.gift,
     freed: S.freed && myRoom() < 0 ? { ...viewSquare(is.w, S.freed.x, S.freed.y), t0: S.freed.t0 } : null,
     pets: new Map(is.plots.filter((p) => p.pet && p.owner).map((p) => [p.owner!.fp, p.pet!])),
-    night: isNight(),
+    part: partNow(),
     weather: S.weather,
   });
 }
@@ -1743,6 +1853,7 @@ const hook = {
     return { x: r.left + sx, y: r.top + sy };
   },
   players: () => [...S.players.values()].map((p) => p.v),
+  siteWork: (x: number, y: number) => siteWork(S.island!, x, y),
   settled: () => [...S.players.values()].every((p) => !p.path.length) && !S.anims.length,
   plots: (): Plot[] => S.island?.plots ?? [],
   room: myRoom,

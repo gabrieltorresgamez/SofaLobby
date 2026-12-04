@@ -182,3 +182,50 @@ test('turns the view: taps still land on the tile under the pointer, and W walks
   expect(a.errors).toEqual([]);
   await a.close();
 });
+
+test('climbs a ladder onto a roof by tapping it, and falls off it unhurt when the roof is taken away', async ({ browser }) => {
+  for (const reduced of [false, true]) {
+    const a = await player(browser, { name: 'Ana', reduced });
+    await createIsland(a.page);
+    // a wall three high, a roof beside it at the third level, and a ladder beside the roof
+    const [x, y] = await nearTile(a.page, { minDist: 3, free: [[1, 0], [2, 0], [3, 0]] });
+    const send = (m: object) => a.page.evaluate((m) => (window as any).__sofa.send(m), m);
+    for (let k = 0; k < 3; k++) await send({ type: 'place', x, y, thing: 'stone' });
+    await send({ type: 'place', x: x + 1, y, thing: 'roof', z: 3 });
+    await send({ type: 'place', x: x + 2, y, thing: 'ladder' });
+    await expect.poll(() => tileAt(a.page, x + 2, y)).toEqual({ b: ['grass'], i: 'ladder' });
+    expect(await tileAt(a.page, x + 1, y)).toEqual({ b: ['grass', 'air', 'air', 'roof'] });
+    await settle(a.page);
+    // a tap on the roof's top walks there: over to the ladder, up it, and across
+    const top = await a.page.evaluate(([x, y]) => (window as any).__sofa.point(x + 1, y, 4), [x, y]);
+    await a.page.mouse.click(top.x, top.y);
+    await expect.poll(async () => { const m = await me(a.page); return [m.x, m.y, (m as any).z]; }).toEqual([x + 1, y, 4]);
+    await settle(a.page);
+    // the roof goes from under the feet: down to the grass, with a tumble (or none, with reduced motion)
+    await send({ type: 'remove', x: x + 1, y, z: 3 });
+    await expect.poll(async () => { const m = await me(a.page); return [m.x, m.y, (m as any).z]; }).toEqual([x + 1, y, 1]);
+    await expect.poll(() => a.page.evaluate(() => (window as any).__sofa.R.motions as string[])).toContain(reduced ? 'fall-still' : 'fall-tumble');
+    expect(a.errors).toEqual([]);
+    await a.close();
+  }
+});
+
+test('sits down on the ground with the Sit button, stands up to walk, and draws each part of the day', async ({ browser }) => {
+  const a = await player(browser, { name: 'Ana' });
+  await createIsland(a.page);
+  await settle(a.page);
+  await a.page.getByRole('button', { name: 'Chat' }).click();
+  await a.page.getByRole('button', { name: 'Sit', exact: true }).click();
+  await expect.poll(async () => (await me(a.page)).sit).toBe(true);
+  await a.page.keyboard.press('Escape');
+  const [x, y] = await nearTile(a.page, { minDist: 2 });
+  await walkTo(a.page, x, y);
+  expect((await me(a.page)).sit).toBe(false);
+  // the host's city can set the part of the day; the picture is redrawn in its light, the weather's touch included
+  for (const part of ['morning', 'golden', 'dusk', 'night', 'day']) {
+    await a.page.evaluate((part) => { (window as any).__sofa.S.sun = part; (window as any).__sofa.S.weather = 'clouds'; }, part);
+    await expect.poll(() => a.page.evaluate(() => (window as any).__sofa.R.light)).toBe(`${part} clouds`);
+  }
+  expect(a.errors).toEqual([]);
+  await a.close();
+});

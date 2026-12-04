@@ -68,6 +68,9 @@ const UPGRADES: Record<number, (island: Record<string, unknown>) => void> = {
   4: () => {}, // version 5 only allows air in a column
 };
 
+/** Files from before stacks stopped at LIMITS.stack hold up to this many blocks in a tile. */
+const FILE_STACK = 256;
+
 /** One stored tile, or what is damaged about it. */
 function dec(raw: unknown): Tile | string {
   if (typeof raw !== 'string' || raw.length > 4000) return 'tile';
@@ -77,12 +80,15 @@ function dec(raw: unknown): Tile | string {
   for (const run of blocks ? blocks.split(',') : []) {
     const [name, count, more] = run.split('*');
     const n = count === undefined ? 1 : /^[1-9]\d{0,2}$/.test(count) ? Number(count) : 0;
-    if (!n || more !== undefined || b.length + n > LIMITS.stack) return 'tile';
+    if (!n || more !== undefined || b.length + n > FILE_STACK) return 'tile';
     for (let k = 0; k < n; k++) b.push(name);
   }
   if (b.some((n) => n !== AIR && !block(n))) return 'unknown block in a tile';
   if (b[0] === AIR || b[b.length - 1] === AIR) return 'air at the end of a tile';
   if (b.slice(0, -1).some((n) => block(n)?.onWater) || (b.length > 1 && block(b[0])!.onWater)) return 'bridge';
+  // built before the limit: what is above it goes, and a gap left at the top with it
+  b.length = Math.min(b.length, LIMITS.stack);
+  while (b[b.length - 1] === AIR) b.pop();
   const t: Tile = { b };
   if (it !== undefined) {
     if (!item(it) || !b.length) return 'unknown item in a tile';

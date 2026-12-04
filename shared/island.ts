@@ -123,6 +123,36 @@ export function siteDeny(is: Island, x: number, y: number): 'taken' | 'near' | '
   return null;
 }
 
+/**
+ * The tiles of the 6 by 6 square at (x, y) that are not yet flat, empty grass at the height most of it is at: what to clear,
+ * build up or dig down before it can be a home. Null when it never can be: it is on or beside a home, or off the grid.
+ */
+export function siteWork(is: Island, x: number, y: number): [number, number][] | null {
+  const S = LIMITS.plotSize;
+  for (let ty = y - 1; ty <= y + S; ty++) for (let tx = x - 1; tx <= x + S; tx++) if (plotAt(is, tx, ty) >= 0) return null;
+  const tiles: [number, number, Tile][] = [];
+  const count = new Map<number, number>();
+  for (let ty = y; ty < y + S; ty++) for (let tx = x; tx < x + S; tx++) {
+    const t = at(is, tx, ty);
+    if (!t) return null;
+    tiles.push([tx, ty, t]);
+    if (!isWater(t)) count.set(t.b.length, (count.get(t.b.length) ?? 0) + 1);
+  }
+  const level = [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 1;
+  return tiles.filter(([, , t]) => t.i || isWater(t) || t.b.includes(AIR) || top(t) !== 'grass' || t.b.length !== level).map(([tx, ty]) => [tx, ty]);
+}
+
+/** The square that takes in (x, y) with the least left to do to make it a home, when that is at most `most` tiles. */
+export function siteToDo(is: Island, x: number, y: number, most: number): { at: [number, number]; work: [number, number][] } | null {
+  let best: { at: [number, number]; work: [number, number][] } | null = null;
+  const order = [2, 3, 1, 4, 0, 5];
+  for (const oy of order) for (const ox of order) {
+    const work = siteWork(is, x - ox, y - oy);
+    if (work && work.length <= most && (!best || work.length < best.work.length)) best = { at: [x - ox, y - oy], work };
+  }
+  return best;
+}
+
 /** A square for a home that takes in (x, y), as near its middle as the land allows, or null. */
 export function siteNear(is: Island, x: number, y: number): [number, number] | null {
   const order = [2, 3, 1, 4, 0, 5];
@@ -158,6 +188,36 @@ export function walkable(t: Tile | undefined): boolean {
   return !t.i || !!item(t.i)?.walk;
 }
 
+/** Where someone on a tile's ground stands: the top of its ground part, or 0 in the water. */
+export const ground = (t: Tile) => (isWater(t) ? 0 : height(t));
+/** Free levels from z up to the next block over it; Infinity with nothing above. A laid path below counts as ground. */
+export function roomAbove(t: Tile, z: number) {
+  let k = Math.max(z, run(t));
+  while (t.b[k] === AIR) k++;
+  return k < t.b.length ? k - z : Infinity;
+}
+/**
+ * Can someone stand on a tile at level z: on its ground, or on top of a part over a gap (a roof, a balcony, an arch)
+ * with two blocks of room above it? Things stand on the ground only, so only the ground can have one in the way.
+ */
+export function standsAt(t: Tile, z: number) {
+  if (z === height(t)) return walkable(t);
+  return z > run(t) && z <= t.b.length && t.b[z - 1] !== AIR && roomAbove(t, z) >= room();
+}
+/**
+ * Would a change to a tile get in the way of people on it at levels zs: a block at level k, where they stand or have their
+ * head; the tile's thing, which they stand in on the ground; or all of it, when it turns to water. The block under
+ * someone's feet is not in their way: taken out, they fall.
+ */
+export const inTheWay = (t: Tile, zs: number[], k: number | 'thing' | 'all') =>
+  zs.some((z) => k === 'all' || (k === 'thing' ? z === height(t) : k >= z && k <= z + 1));
+/** The levels people can stand at on a tile, lowest first. */
+export function floors(t: Tile): number[] {
+  const out = walkable(t) ? [height(t)] : [];
+  for (let z = run(t) + 2; z <= t.b.length; z++) if (standsAt(t, z)) out.push(z);
+  return out;
+}
+
 export const canStep = (a: Tile, b: Tile) => walkable(b) && Math.abs(height(a) - height(b)) <= 1;
 
 /** Nobody steps onto a one-way tile against its arrow. */
@@ -170,7 +230,7 @@ export const withArrow = (b: Tile, dx: number, dy: number) => {
 export const base = (name: string) => item(name)?.of ?? name;
 
 export type Deny = 'out' | 'water' | 'full' | 'item' | 'bridge' | 'locked' | 'unknown' | 'fixed' | 'bottom' | 'empty' | 'occupied' | 'wall'
-  | 'edge' | 'room-water' | 'high' | 'laid' | 'air' | 'low' | 'hang' | 'filled';
+  | 'edge' | 'room-water' | 'high' | 'laid' | 'air' | 'low' | 'hang' | 'filled' | 'lean';
 
 /** Which way a wall runs through (x, y) at the height of its top: 'x', 'y', or null when it is not between two wall blocks. */
 export function wallLine(is: Island, x: number, y: number): 'x' | 'y' | null {
@@ -207,6 +267,8 @@ export function placeDeny(is: Island, x: number, y: number, thing: string, z?: n
     if (t.i) return 'item';
     if (lvl > n) return 'hang'; // things stand on the ground, not on top of an overhang
     if (headroom(t) < room(thing)) return 'low';
+    // a ladder leans on a block beside it at least two levels up, where a step would not do
+    if (it.climb && !DIRS.some(([dx, dy]) => (at(is, x + dx, y + dy)?.b.length ?? 0) >= height(t) + 2)) return 'lean';
     return it.inWall && !wallLine(is, x, y) ? 'wall' : null;
   }
   if (b!.onWater) return 'water';
@@ -272,57 +334,93 @@ export function remove(is: Island, x: number, y: number, z?: number): string {
 
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
+export type XYZ = [number, number, number];
+
 /**
- * Shortest path from a to b, as the tiles after a. People swim through shallow water from ground at most one level up, but a
- * step in water counts as three, so a walk keeps to land unless swimming is much shorter. `blocked` tiles (other characters)
- * cannot be the destination. When `seat` is set, b may be a seat item: the walk ends by stepping onto it. Null: no way.
+ * Shortest path from a to b, as the steps after a: a tile and the level stood at. A level left out is the tile's ground.
+ * People step up or down one level, from floor to floor; swim through shallow water from ground at most one level up, a
+ * step in water counting as three, so a walk keeps to land unless swimming is much shorter; climb a ladder to any floor
+ * beside it; and jump down further than a level, which counts as ten, so they only do it when there is no other way
+ * down. `blocked` tiles (other characters) cannot be the destination. With `seat`, b is a seat: the walk ends by stepping
+ * onto it. Null: no way.
  */
 export function findPath(
-  is: Island, a: [number, number], b: [number, number],
-  opts: { blocked?: (x: number, y: number) => boolean; seat?: boolean } = {},
-): [number, number][] | null {
+  is: Island, a: readonly number[], b: readonly number[],
+  opts: { blocked?: (x: number, y: number, z: number) => boolean; seat?: boolean } = {},
+): XYZ[] | null {
   const end = at(is, b[0], b[1]);
   const start = at(is, a[0], a[1]);
   if (!end || !start) return null;
-  if (a[0] === b[0] && a[1] === b[1]) return [];
-  const endOk = opts.seat ? !!end.i && !!item(end.i)?.seat : walkable(end) || shallow(is, b[0], b[1]);
-  if (!endOk || opts.blocked?.(b[0], b[1])) return null;
-  // the cheapest way first: tiles wait in a list for each cost, and land steps cost 1, water steps SWIM_COST
-  const cost = new Int32Array(is.w * is.w).fill(-1);
-  const prev = new Int32Array(is.w * is.w).fill(-1);
-  const startI = a[1] * is.w + a[0];
-  const endI = b[1] * is.w + b[0];
-  cost[startI] = 0;
-  const lists: number[][] = [[startI]];
+  const az = a[2] ?? ground(start), bz = b[2] ?? ground(end);
+  if (a[0] === b[0] && a[1] === b[1] && az === bz) return [];
+  const endOk = opts.seat ? !!end.i && !!item(end.i)?.seat && bz === height(end) : standsAt(end, bz) || (bz === 0 && shallow(is, b[0], b[1]));
+  if (!endOk || opts.blocked?.(b[0], b[1], bz)) return null;
+  // the cheapest way first: places wait in a list for each cost. A place is a tile and a level, keyed level * N + tile
+  const N = is.w * is.w;
+  const cost = new Map<number, number>(), prev = new Map<number, number>();
+  const startK = az * N + a[1] * is.w + a[0];
+  const endK = bz * N + b[1] * is.w + b[0];
+  cost.set(startK, 0);
+  const lists: number[][] = [[startK]];
   for (let d = 0; d < lists.length; d++) {
     for (const cur of lists[d] ?? []) {
-      if (cost[cur] !== d) continue; // reached more cheaply since
-      if (cur === endI) {
-        const path: [number, number][] = [];
-        for (let i = endI; i !== startI; i = prev[i]) path.push([i % is.w, (i / is.w) | 0]);
+      if (cost.get(cur) !== d) continue; // reached more cheaply since
+      if (cur === endK) {
+        const path: XYZ[] = [];
+        for (let k = endK; k !== startK; k = prev.get(k)!) path.push([k % N % is.w, ((k % N) / is.w) | 0, Math.floor(k / N)]);
         return path.reverse();
       }
-      const cx = cur % is.w, cy = (cur / is.w) | 0;
-      const ct = is.tiles[cur];
+      const ci = cur % N, cz = Math.floor(cur / N), cx = ci % is.w, cy = (ci / is.w) | 0;
+      const ct = is.tiles[ci];
       for (const [dx, dy] of DIRS) {
         const nx = cx + dx, ny = cy + dy;
         const nt = at(is, nx, ny);
         if (!nt) continue;
         const ni = ny * is.w + nx;
-        const swim = isWater(nt);
+        const go = (nz: number, step: number) => {
+          const k = nz * N + ni, nd = d + step;
+          const c = cost.get(k);
+          if (c !== undefined && c <= nd) return;
+          cost.set(k, nd);
+          prev.set(k, cur);
+          (lists[nd] ??= []).push(k);
+        };
         // the start may be a seat (standing up); a seat is only entered as the last step of a sit
-        const ok = (ni === endI && opts.seat ? Math.abs(height(ct) - height(nt)) <= 1
-          : swim ? height(ct) <= 1 && shallow(is, nx, ny) : canStep(ct, nt)) && withArrow(nt, dx, dy);
-        const nd = d + (swim ? SWIM_COST : 1);
-        if (!ok || (cost[ni] >= 0 && cost[ni] <= nd)) continue;
-        cost[ni] = nd;
-        prev[ni] = cur;
-        (lists[nd] ??= []).push(ni);
+        if (ni === endK % N && opts.seat) {
+          if (Math.abs(cz - bz) <= 1) go(bz, 1);
+          continue;
+        }
+        if (isWater(nt)) {
+          if (cz <= 1 && shallow(is, nx, ny)) go(0, SWIM_COST);
+          continue;
+        }
+        for (const nz of floors(nt)) {
+          if (nz === height(nt) && !withArrow(nt, dx, dy)) continue;
+          const kind = stepKind(ct, cz, nt, nz);
+          if (kind) go(nz, kind === 'ladder' ? Math.abs(nz - cz) : stepCost[kind]);
+        }
       }
     }
   }
   return null;
 }
+
+/** A jump down further than a level counts as this many steps, so walks only do it when there is no other way down. */
+const FALL_COST = 10;
+const climbs = (t: Tile) => !!t.i && !!item(t.i)?.climb;
+/**
+ * How a step from level az on tile a to level bz on the tile beside it goes, or null when it cannot: a level up or down;
+ * any height up or down a ladder, from or to the ladder's ground, with room over the ladder all the way; or a jump down,
+ * with room over where it lands all the way up. A jump is a fall: every browser shows it as one.
+ */
+export function stepKind(a: Tile, az: number, b: Tile, bz: number): 'step' | 'ladder' | 'fall' | null {
+  const dz = bz - az;
+  if (Math.abs(dz) <= 1) return 'step';
+  const [low, lz] = dz > 0 ? [a, az] : [b, bz];
+  if (climbs(low) && lz === height(low) && roomAbove(low, lz) >= Math.abs(dz) + room()) return 'ladder';
+  return dz < 0 && roomAbove(b, bz) >= -dz + room() ? 'fall' : null;
+}
+const stepCost = { step: 1, fall: FALL_COST } as const;
 
 // ---------- generation ----------
 
@@ -766,6 +864,21 @@ function tryIsland(r: () => number, size: Size, name: string, id: string, plain:
   // and the little islands stay out of reach
   const seen = flood(is, [bx, by]);
   for (const [ix, iy] of isles) for (let y = iy - ISLET; y <= iy + ISLET; y++) for (let x = ix - ISLET; x <= ix + ISLET; x++) if (seen[idx(x, y)] >= 0) return null;
+  // the patches for homes and the hilltops are nearly flat, not quite: a bump, a dip, a rock, a bush or a flower or two to
+  // tidy away first, so a home starts with a little work on the land
+  for (const f of [...homes, ...tops]) {
+    for (let n = 2 + Math.floor(r() * 3), tries = 0; n > 0 && tries < 40; tries++) {
+      const x = f.x + Math.floor(r() * f.s), y = f.y + Math.floor(r() * f.s), t = at(is, x, y)!;
+      // only among tiles at the patch's level, a laid path included, so no slope gets steeper than a step; and never in
+      // the middle, where the footpath leads
+      if (t.i || (x === f.x + 2 && y === f.y + 2) || [[0, 0], ...DIRS].some(([dx, dy]) => { const u = at(is, x + dx, y + dy)!; return isWater(u) || height(u) !== f.l; })) continue;
+      n--;
+      const what = pick(['bump', 'bump', 'dip', 'rock', 'bush', 'flower']);
+      if (what === 'bump') t.b.push('grass');
+      else if (what === 'dip' && t.b.length > 1) t.b.splice(-2, 2, 'grass');
+      else t.i = what === 'dip' ? 'rock' : what; // no dip in a patch at the sea's level: it would be water
+    }
+  }
   return is;
 }
 

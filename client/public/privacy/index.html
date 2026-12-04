@@ -15,7 +15,7 @@
 <main>
   <p class="brand"><a href="/">Sofa Lobby</a></p>
   <h1>Privacy notice</h1>
-  <p class="updated">Last updated: 2026-12-03</p>
+  <p class="updated">Last updated: 2026-12-04</p>
 
   <p>This notice explains what personal data Sofa Lobby processes and why. Sofa Lobby is a small browser game for building an island with friends. It follows the Swiss Federal Act on Data Protection (FADP).</p>
 
@@ -38,7 +38,7 @@
     <li>your player key (see below)</li>
     <li>trades of rare items that you offer or answer</li>
   </ul>
-  <p>The other players on the same island see your character and its motto, where it goes and what you build. Inside a room, only the players in that room see where you are and what is built there. Players see a chat line only when it is meant for them: said near them or in the same room, shouted to the whole island, or whispered to them. They also see which rare items you hold, so that they can offer you a trade. A trade offer goes only to the player it is for. Players never see each other's IP addresses, because everything goes through the server.</p>
+  <p>The other players on the same island see your character and its motto, where it goes and what you build. They also see when you have been quiet for a while: after a minute without doing anything, your character sits down where it stands, and after two minutes it shows "zzz". Inside a room, only the players in that room see where you are and what is built there. Players see a chat line only when it is meant for them: said near them or in the same room, shouted to the whole island, or whispered to them. They also see which rare items you hold, so that they can offer you a trade. A trade offer goes only to the player it is for. Players never see each other's IP addresses, because everything goes through the server.</p>
   <p>The server keeps all of this in its memory only and never writes it to disk. Chat is never stored: not in a file, not in a save and not in a log. An island is deleted from the memory 10 minutes after its last player leaves, and a restart of the server deletes all islands.</p>
   <p>The connection between your browser and the server is encrypted, but chat is not end-to-end encrypted. It passes through the server, so whoever runs the server could technically read it as it passes. Do not use the chat for secrets.</p>
 
@@ -53,8 +53,8 @@
   <p>While the host plays, the server sends a copy of the island to the host's browser every minute. The browser keeps it as the autosave until the host deletes it in the menu or clears the site's data.</p>
 
   <h2>Weather (only if the host turns it on)</h2>
-  <p>The host can let the island's weather follow a real city. Weather is off unless the host turns it on. The host types a city name, and then this game's server sends that name to <a href="https://open-meteo.com/">Open-Meteo</a> (OpenMeteo GmbH, Switzerland) to find the city, and the city's coordinates to get its weather, every 15 minutes while players are on the island. Your browser does not contact Open-Meteo, and nothing about the players is sent. Open-Meteo's servers are in Europe and North America, and Open-Meteo keeps its web server logs, which can contain the coordinates, for up to 90 days.</p>
-  <p>The other players see only the weather, never the city. The city is kept in the server's memory and is not in the save file. The weather can still hint at where the host is: the menu says so before the host turns it on.</p>
+  <p>The host can let the island's weather follow a real city. Weather is off unless the host turns it on. The host types a city name, and then this game's server sends that name to <a href="https://open-meteo.com/">Open-Meteo</a> (OpenMeteo GmbH, Switzerland) to find the city, and the city's coordinates to get its weather and its sunrise and sunset, every 15 minutes while players are on the island. Your browser does not contact Open-Meteo, and nothing about the players is sent. Open-Meteo's servers are in Europe and North America, and Open-Meteo keeps its web server logs, which can contain the coordinates, for up to 90 days.</p>
+  <p>The other players see only the weather, never the city. If the host also lets the time of day follow the sun there, they see the part of the day (morning, day, golden hour, dusk or night), never the times. The city is kept in the server's memory and is not in the save file. The weather, and the time of day when it follows the sun there, can still hint at where the host is: the menu says so before the host turns it on.</p>
 
   <h2>No cookies, tracking or third parties</h2>
   <p>The game sets no cookies and uses no analytics, advertising or social media plugins. All files (scripts, styles and images) come from this server, and the pages load nothing from other servers.</p>
@@ -68,7 +68,7 @@
     <li><code>sofa.sound</code>: whether sound effects and music are on</li>
     <li><code>sofa.autosave</code>: the autosave, on the host's device only</li>
   </ul>
-  <p>Night on the island follows the clock of your own device. The game reads the time in your browser and sends it nowhere.</p>
+  <p>The time of day on the island (morning, day, golden hour, dusk and night) follows the clock of your own device, unless the host lets it follow the sun in the weather's city. The game reads the time in your browser and sends it nowhere.</p>
   <p>The game sends your character and your player key to the server only while you are on an island, and the autosave only when you continue from it. You can delete these values by clearing the site's data or blocking site data. The game still works, but it forgets your character, and you can no longer build on plots that you claimed before.</p>
 
   <h2>Who receives your data</h2>

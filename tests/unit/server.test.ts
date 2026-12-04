@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { at, EXIT, findPath, generate, gridOf, isShared, isWater, plotAt, shallow, walkable, type Island } from '../../shared/island.ts';
+import { at, EXIT, findPath, generate, gridOf, ground, isShared, isWater, plotAt, shallow, siteWork, walkable, type Island } from '../../shared/island.ts';
 import type { Char, ServerMsg } from '../../shared/protocol.ts';
 import { toSave } from '../../shared/save.ts';
 import { LIMITS, VILLAGERS, WISHES } from '../../shared/content.ts';
 import { Lobby, weatherKind, type Game, type Settings } from '../../server/game.ts';
+import { tidy } from './tidy.ts';
 
 const key = (c: string) => c.repeat(64);
 const ch = (name: string): Char => ({ name, skin: 1, colour: 'aqua', hat: 'none', motto: `${name}'s motto` });
 
 /** Make a home on the i-th flat patch of a new island. A home takes the first free plot slot, which then moves to it. */
-const home = (g: Game, i: number) => ({ type: 'claim', x: g.island.plots[i].x, y: g.island.plots[i].y });
+// a claim on the i-th patch, tidied first as a player would: the patches come with a little work to do
+const home = (g: Game, i: number) => {
+  tidy(g.island, g.island.plots[i].x, g.island.plots[i].y);
+  return { type: 'claim', x: g.island.plots[i].x, y: g.island.plots[i].y };
+};
 
 function world(cfg: Partial<Settings> = {}, getJson = async (_url: string): Promise<unknown> => { throw new Error('no network in tests'); }) {
   let t = 1_000_000;
@@ -53,7 +58,11 @@ function freeTile(is: Island, ok: (x: number, y: number) => boolean = () => true
   }
   throw new Error('no free tile');
 }
-const put = (g: Game, id: string, x: number, y: number) => Object.assign(g.players.get(id)!, { x, y });
+/** Puts a player on (x, y), on its ground unless z says another level. */
+const put = (g: Game, id: string, x: number, y: number, z?: number) => {
+  const p = g.players.get(id)!;
+  return Object.assign(p, { x, y, z: z ?? ground(at(gridOf(g.island, p.room), x, y)!) });
+};
 /** The bag of player `id` as client c last heard it. */
 const bagSeen = (c: { inbox: ServerMsg[] }, id: string) =>
   (c.inbox.filter((m) => m.type === 'player' && m.player.id === id).at(-1) as { player: { bag: unknown } } | undefined)?.player.bag;
@@ -468,8 +477,9 @@ describe('walking, sitting and building', () => {
     h.send({ type: 'weather', city: 'Bern' });
     await settle();
     expect(urls[0]).toBe('https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=Bern');
-    expect(urls[1]).toBe('https://api.open-meteo.com/v1/forecast?latitude=46.95&longitude=7.45&current=weather_code');
-    expect(h.last('weather-city')).toEqual({ type: 'weather-city', city: 'Bern, Switzerland' });
+    expect(urls[1]).toBe('https://api.open-meteo.com/v1/forecast?latitude=46.95&longitude=7.45&current=weather_code'
+      + '&daily=sunrise,sunset&timezone=auto&timeformat=unixtime&past_days=1&forecast_days=2');
+    expect(h.last('weather-city')).toEqual({ type: 'weather-city', city: 'Bern, Switzerland', sun: false });
     expect(j.last('weather')).toEqual({ type: 'weather', kind: 'rain' });
     expect(JSON.stringify(j.inbox)).not.toMatch(/Bern|46\.9/); // players get the weather, never the city
     expect(JSON.stringify(toSave(g.island))).not.toMatch(/Bern/);
@@ -611,6 +621,241 @@ describe('walking, sitting and building', () => {
   });
 });
 
+describe('roofs, ladders and falls', () => {
+  /**
+   * Four free grass tiles in a row and the row under them, away from everyone: a wall three high at x, a roof over x + 1
+   * resting on it (ground at 1, its top at 4), and a ladder at x + 2 leaning on the roof.
+   */
+  const scene = (g: Game) => {
+    const is = g.island;
+    const [x, y] = freeTile(is, (tx, ty) => [0, 1, 2, 3].every((d) => [0, 1].every((e) => {
+      const t = at(is, tx + d, ty + e);
+      return !!t && t.b.length === 1 && t.b[0] === 'grass' && !t.i && isShared(is, tx + d, ty + e) && !g.occupied(tx + d, ty + e);
+    })));
+    at(is, x, y)!.b = ['grass', 'wood', 'wood', 'wood'];
+    at(is, x + 1, y)!.b = ['grass', 'air', 'air', 'roof'];
+    at(is, x + 2, y)!.i = 'ladder';
+    return [x, y];
+  };
+
+  it('climbs a ladder onto a roof, and tells everyone the level', () => {
+    const { h, j, g } = w0();
+    const [x, y] = scene(g);
+    put(g, h.id, x + 3, y);
+    h.send({ type: 'walk', x: x + 1, y, z: 4 });
+    expect(j.last('moved')).toMatchObject({ id: h.id, x: x + 1, y, z: 4, sit: false });
+    expect(g.players.get(h.id)!.z).toBe(4);
+    j.send({ type: 'walk', x: x + 1, y, z: 2 }); // no floor there
+    expect(j.last('deny')).toMatchObject({ reason: 'blocked' });
+  });
+
+  it('counts climbing onto a roof, then each tumble off one, jumps down included, for the roof requests', () => {
+    const { h, g } = w0();
+    const [x, y] = scene(g);
+    put(g, h.id, x + 3, y);
+    h.send({ type: 'walk', x: x + 1, y, z: 4 });
+    expect(g.island.progress.roof).toBe(1);
+    expect(g.island.unlocked).toContain('parasol');
+    h.send({ type: 'remove', x: x + 1, y, z: 3 }); // the roof goes from under the feet
+    expect(g.island.progress.tumble).toBe(1);
+    at(g.island, x + 1, y)!.b = ['grass', 'air', 'air', 'roof'];
+    h.send({ type: 'walk', x: x + 1, y, z: 4 });
+    delete at(g.island, x + 2, y)!.i; // no ladder: the way down is a jump
+    h.send({ type: 'walk', x: x + 2, y });
+    expect(g.island.progress.tumble).toBe(2);
+  });
+
+  it('builds around people by level: not where they stand or have their head, but on the ground under their roof', () => {
+    const { h, j, g } = w0();
+    const [x, y] = scene(g);
+    put(g, h.id, x + 1, y, 4);
+    put(g, j.id, x + 1, y); // under the roof
+    j.send({ type: 'place', x: x + 1, y, thing: 'wood', z: 4 });
+    expect(j.last('deny')).toMatchObject({ reason: 'occupied' });
+    j.send({ type: 'place', x: x + 1, y, thing: 'flower' });
+    expect(j.last('deny')).toMatchObject({ reason: 'occupied' }); // j stands there
+    put(g, j.id, x + 2, y + 1);
+    j.send({ type: 'place', x: x + 1, y, thing: 'flower' });
+    expect(at(g.island, x + 1, y)!.i).toBe('flower'); // under the host's feet, a roof away
+    j.send({ type: 'remove', x: x + 1, y });
+    expect(at(g.island, x + 1, y)!.i).toBeUndefined();
+  });
+
+  it('drops someone whose floor goes, unhurt: to the ground, onto a seat, or off to a free tile', () => {
+    const { h, j, g } = w0();
+    const [x, y] = scene(g);
+    const fall = () => j.all('moved').filter((m) => m.id === h.id && m.fall).at(-1);
+    put(g, h.id, x + 1, y, 4);
+    put(g, j.id, x + 3, y);
+    j.send({ type: 'remove', x: x + 1, y, z: 3 });
+    expect(fall()).toMatchObject({ x: x + 1, y, z: 1, sit: false, fall: true });
+    // onto a bench under the roof: sitting
+    at(g.island, x + 1, y)!.b = ['grass', 'air', 'air', 'roof'];
+    at(g.island, x + 1, y)!.i = 'bench';
+    put(g, h.id, x + 1, y, 4);
+    j.send({ type: 'remove', x: x + 1, y, z: 3 });
+    expect(fall()).toMatchObject({ x: x + 1, y, z: 1, sit: true });
+    // someone is under the roof: off to the nearest free tile instead
+    delete at(g.island, x + 1, y)!.i;
+    at(g.island, x + 1, y)!.b = ['grass', 'air', 'air', 'roof'];
+    put(g, h.id, x + 1, y, 4);
+    put(g, j.id, x + 1, y);
+    j.send({ type: 'remove', x: x + 1, y, z: 3 });
+    const off = fall()!;
+    expect([off.x, off.y]).not.toEqual([x + 1, y]);
+    expect(walkable(at(g.island, off.x, off.y))).toBe(true);
+    expect(off.z).toBe(ground(at(g.island, off.x, off.y)!));
+  });
+
+  it('drops someone on a bridge into the water when it is taken up', () => {
+    const { h, j, g } = w0();
+    const is = g.island;
+    const i = is.tiles.findIndex((t, k) => isWater(t) && shallow(is, k % is.w, (k / is.w) | 0) && isShared(is, k % is.w, (k / is.w) | 0));
+    const [x, y] = [i % is.w, (i / is.w) | 0];
+    is.tiles[i].b = ['bridge'];
+    put(g, j.id, x, y);
+    h.send({ type: 'remove', x, y, z: 0 });
+    expect(h.last('moved')).toMatchObject({ id: j.id, x, y, z: 0, fall: true });
+  });
+
+  it('teleports only from the ground, not from a roof over a teleporter', () => {
+    const { h, g } = w0();
+    const [x, y] = scene(g);
+    at(g.island, x + 1, y)!.i = 'teleporter';
+    at(g.island, x + 3, y + 1)!.i = 'teleporter';
+    put(g, h.id, x + 3, y);
+    h.send({ type: 'walk', x: x + 1, y, z: 4 });
+    expect(h.last('moved')).toMatchObject({ x: x + 1, y, z: 4 });
+    expect(h.last('moved')!.jump).toBeUndefined();
+  });
+});
+
+describe('sitting anywhere, beds, campfires, tidying and the time of day', () => {
+  /** Four by three tiles of shared dry land away from everyone and off the patches for homes, made flat, empty grass. */
+  const room4 = (g: Game) => {
+    const is = g.island, area = (f: (x: number, y: number) => boolean) => (tx: number, ty: number) => [0, 1, 2, 3].every((d) => [0, 1, 2].every((e) => f(tx + d, ty + e)));
+    const patch = (x: number, y: number) => is.plots.some((p) => x >= p.x && y >= p.y && x < p.x + LIMITS.plotSize && y < p.y + LIMITS.plotSize);
+    const [x, y] = freeTile(is, area((x, y) => {
+      const t = at(is, x, y);
+      return !!t && !isWater(t) && t.i !== 'board' && isShared(is, x, y) && !patch(x, y) && !g.occupied(x, y);
+    }));
+    area((x, y) => { const t = at(is, x, y)!; t.b = ['grass']; delete t.i; return true; })(x, y);
+    return [x, y];
+  };
+
+  it('sits down on the ground where one stands, stands up to walk, and falls unhurt when the floor goes', () => {
+    const { h, j, g } = w0();
+    const [x, y] = room4(g);
+    put(g, h.id, x, y);
+    h.send({ type: 'sit', x, y });
+    expect(j.last('moved')).toMatchObject({ id: h.id, x, y, z: 1, sit: true });
+    h.send({ type: 'walk', x: x + 1, y });
+    expect(j.last('moved')).toMatchObject({ id: h.id, x: x + 1, y, sit: false });
+    // on the edge of a block one up: sitting stays put until the block goes
+    at(g.island, x + 2, y)!.b = ['grass', 'grass'];
+    put(g, h.id, x + 2, y, 2);
+    h.send({ type: 'sit', x: x + 2, y });
+    expect(g.players.get(h.id)).toMatchObject({ sit: true, z: 2 });
+    j.send({ type: 'place', x: x + 3, y, thing: 'flower' });
+    expect(g.players.get(h.id)).toMatchObject({ sit: true, z: 2 });
+    j.send({ type: 'remove', x: x + 2, y });
+    expect(j.all('moved').filter((m) => m.id === h.id && m.fall).at(-1)).toMatchObject({ z: 1, sit: false, fall: true });
+  });
+
+  it('puts a bed down on one tile, takes it away and undoes it, and lays someone down in it', () => {
+    const { h, j, g } = w0();
+    const is = g.island;
+    is.unlocked.push('bed');
+    const [x, y] = room4(g);
+    h.send({ type: 'place', x, y, thing: 'bed' });
+    h.send({ type: 'place', x: x + 1, y, thing: 'bed' }); // side by side: drawn as one double bed
+    expect([at(is, x, y)!.i, at(is, x + 1, y)!.i, at(is, x, y + 1)!.i]).toEqual(['bed', 'bed', undefined]);
+    h.send({ type: 'remove', x, y });
+    expect(at(is, x, y)!.i).toBeUndefined();
+    h.send({ type: 'undo' });
+    expect(at(is, x, y)!.i).toBe('bed');
+    put(g, j.id, x, y + 1);
+    j.send({ type: 'sit', x, y });
+    expect(j.last('moved')).toMatchObject({ id: j.id, x, y, z: 1, sit: true });
+  });
+
+  it('sits a player down where they stand after a minute without doing anything, but not someone busy or swimming', () => {
+    const { w, h, j, g } = w0();
+    w.advance(59_000);
+    h.send({ type: 'act', kind: 'wave' });
+    w.advance(1000);
+    w.lobby.tick();
+    const q = g.players.get(j.id)!;
+    expect(h.last('moved')).toMatchObject({ id: j.id, x: q.x, y: q.y, sit: true });
+    expect(g.players.get(h.id)!.sit).toBe(false); // waved a second ago
+    // in shallow water: no sitting, however long
+    const is = g.island;
+    const i = is.tiles.findIndex((t, k) => isWater(t) && shallow(is, k % is.w, (k / is.w) | 0));
+    Object.assign(q, { x: i % is.w, y: (i / is.w) | 0, z: 0, sit: false });
+    w.advance(120_000);
+    w.lobby.tick();
+    expect(q.sit).toBe(false);
+  });
+
+  it('counts a tidied tile, then sitting by a campfire, then two round one, for the home and fireside requests', () => {
+    const { h, j, g } = w0();
+    const is = g.island;
+    const p = is.plots[0];
+    tidy(is, p.x, p.y);
+    at(is, p.x + 1, p.y + 1)!.i = 'flower'; // the one tile left to do
+    expect(siteWork(is, p.x, p.y)).toEqual([[p.x + 1, p.y + 1]]);
+    h.send({ type: 'remove', x: p.x + 1, y: p.y + 1 });
+    expect(is.progress.tidy).toBe(1);
+    expect(is.unlocked).toContain('campfire');
+    const [x, y] = room4(g);
+    h.send({ type: 'place', x: x + 1, y, thing: 'campfire' });
+    put(g, h.id, x, y);
+    h.send({ type: 'sit', x, y });
+    expect(is.progress.fire).toBe(1);
+    expect(is.unlocked).toContain('speaker');
+    put(g, j.id, x + 2, y + 1); // round the corner of it
+    j.send({ type: 'sit', x: x + 2, y: y + 1 });
+    expect(is.progress['fire-together']).toBe(1);
+    expect(j.last('gift')).toMatchObject({ item: 'golden-campfire' });
+  });
+
+  it('counts a home on a patch with nothing left to tidy as tidy too, so the home request opens and counts', () => {
+    const { h, g } = w0();
+    h.send(home(g, 0));
+    expect(g.island.progress).toMatchObject({ tidy: 1, home: 1 });
+    expect(g.island.unlocked).toEqual(expect.arrayContaining(['campfire', 'carpet', 'bed']));
+  });
+
+  it("follows the sun in the host's city when the host chooses it, and tells players only the part of the day", async () => {
+    const H = 3_600_000, rise = 1_000_000 + H, set = rise + 10 * H;
+    const getJson = async (url: string) => (url.includes('geocoding')
+      ? { results: [{ name: 'Bern', country: 'Switzerland', latitude: 46.9, longitude: 7.4 }] }
+      : { current: { weather_code: 0 }, daily: { sunrise: [rise / 1000], sunset: [set / 1000] } });
+    const w = world({}, getJson);
+    const h = w.host();
+    const j = w.join(h.last('welcome')!.code, 'b', 'Mika');
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    expect(j.last('welcome')!.sun).toBeNull();
+    h.send({ type: 'weather', city: 'Bern' });
+    await settle();
+    expect(j.last('sun')).toBeUndefined(); // the weather alone: everyone keeps their own clock
+    h.send({ type: 'sun', on: true });
+    expect(h.last('weather-city')).toEqual({ type: 'weather-city', city: 'Bern, Switzerland', sun: true });
+    expect(j.last('sun')).toEqual({ type: 'sun', part: 'night' }); // an hour before sunrise
+    w.advance(40 * 60_000);
+    w.lobby.tick();
+    expect(j.last('sun')).toEqual({ type: 'sun', part: 'morning' });
+    w.advance(9 * H);
+    w.lobby.tick();
+    expect(j.last('sun')).toEqual({ type: 'sun', part: 'golden' });
+    expect(JSON.stringify(j.inbox)).not.toMatch(new RegExp(`${rise / 1000}|${set / 1000}|Bern`)); // never the times or the city
+    j.send({ type: 'sun', on: false });
+    expect(j.last('deny')).toMatchObject({ reason: 'host' });
+    h.send({ type: 'sun', on: false });
+    expect(j.last('sun')).toEqual({ type: 'sun', part: null });
+  });
+});
+
 describe('plots, keys and roles', () => {
   it('claims one plot per player and protects it, with building rights for friends', () => {
     const w = world();
@@ -634,8 +879,9 @@ describe('plots, keys and roles', () => {
     h.send({ type: 'place', x: p.x + 1, y: p.y + 1, thing: 'wood' });
     expect(h.last('deny')).toMatchObject({ reason: 'plot', name: 'Mika' });
     j.send({ type: 'rights', id: h.id, on: true });
+    const before = [...at(g.island, p.x + 1, p.y + 1)!.b]; // grass, or grass on a hill's stone
     h.send({ type: 'place', x: p.x + 1, y: p.y + 1, thing: 'wood' });
-    expect(at(g.island, p.x + 1, p.y + 1)!.b).toEqual(['grass', 'wood']);
+    expect(at(g.island, p.x + 1, p.y + 1)!.b).toEqual([...before, 'wood']);
     j.send({ type: 'rights', id: h.id, on: false });
     h.send({ type: 'remove', x: p.x + 1, y: p.y + 1 });
     expect(h.last('deny')).toMatchObject({ reason: 'plot' });
@@ -673,8 +919,9 @@ describe('plots, keys and roles', () => {
     expect(impostor.last('deny')).toMatchObject({ reason: 'plot' });
     impostor.session.closed();
     const back = w.join(code, 'b', 'Mika Renamed');
+    const ground = [...at(w.game().island, p.x, p.y)!.b]; // grass, or grass on a hill's stone
     back.send({ type: 'place', x: p.x, y: p.y, thing: 'wood' });
-    expect(at(w.game().island, p.x, p.y)!.b).toEqual(['grass', 'wood']);
+    expect(at(w.game().island, p.x, p.y)!.b).toEqual([...ground, 'wood']);
     expect(p.owner?.name).toBe('Mika Renamed');
   });
 
@@ -1131,7 +1378,7 @@ describe('rooms', () => {
     o.send({ type: 'walk', x: 6, y: 6 });
     expect(o.last('tile')).toMatchObject({ room: 0, x: 4, y: 4 });
     // the host, outside, saw the owner go through the door and nothing after that
-    expect(h.last('moved')).toEqual({ type: 'moved', id: o.id, x: 0, y: 0, sit: false, room: 0 });
+    expect(h.last('moved')).toEqual({ type: 'moved', id: o.id, x: 0, y: 0, z: 0, sit: false, room: 0 });
     expect(h.inbox.slice(seen)).toEqual([]);
     // news about someone inside hides where they stand
     h.send({ type: 'nobuild', id: o.id, on: true });

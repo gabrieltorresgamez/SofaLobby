@@ -1,11 +1,12 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 import {
-  createIsland, island, joinIsland, me, nearTile, pickThing, player, SMALL, tapTile, tileAt, walkNear,
+  createIsland, island, joinIsland, me, nearTile, pickThing, player, SMALL, tapTile, tidyPatch, tileAt, walkNear,
 } from './helpers.ts';
 
-/** Walk to the i-th flat patch of a new island and make a home there. Gives the plot's slot and where it lies. */
+/** Tidy the i-th patch of a new island, walk to it and make a home there. Gives the plot's slot and where it lies. */
 async function claimPlot(page: Page, patch: number) {
+  await tidyPatch(page, patch);
   const p = (await island(page)).plots[patch];
   await walkNear(page, p.x + 2, p.y + 2);
   await page.getByRole('button', { name: 'Make your home here' }).click();

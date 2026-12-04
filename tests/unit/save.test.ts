@@ -79,11 +79,11 @@ describe('save file', () => {
     expect(bad((c) => { c.island.tiles = c.island.tiles.map((t) => t.replace('|board', '')); })).toMatch(/notice board/);
   });
 
-  it('packs runs of a block, so a tower 256 high stays short, and still reads version 3 tiles written out', () => {
+  it('packs runs of a block, so a tower stays short, and still reads version 3 tiles written out', () => {
     const a = is();
-    a.tiles[0] = { b: ['grass', ...Array(250).fill('stone'), 'wood', 'wood', 'roof'], i: 'flower' };
+    a.tiles[0] = { b: ['grass', ...Array(12).fill('stone'), 'wood', 'wood', 'roof'], i: 'flower' };
     const s = toSave(a);
-    expect(s.island.tiles[0]).toBe('grass,stone*250,wood*2,roof|flower');
+    expect(s.island.tiles[0]).toBe('grass,stone*12,wood*2,roof|flower');
     expect((fromSave(JSON.parse(JSON.stringify(s))) as Island).tiles[0]).toEqual(a.tiles[0]);
     a.tiles[1] = { b: ['grass', 'air', 'air', 'roof'] }; // an overhang keeps its gap
     expect((fromSave(JSON.parse(JSON.stringify(toSave(a)))) as Island).tiles[1]).toEqual(a.tiles[1]);
@@ -92,6 +92,15 @@ describe('save file', () => {
     v3.version = 3;
     v3.island.tiles[1] = 'grass,wood,wood,wood';
     expect((fromSave(v3) as Island).tiles[1].b).toEqual(['grass', 'wood', 'wood', 'wood']);
+  });
+
+  it('cuts towers built before the limit of 16 down to it, with any gap left at the top', () => {
+    const old = structuredClone(toSave(is()));
+    old.island.tiles[0] = 'grass,stone*250,roof|flower';
+    old.island.tiles[1] = 'grass,air*20,roof';
+    const loaded = fromSave(old) as Island;
+    expect(loaded.tiles[0]).toEqual({ b: ['grass', ...Array(15).fill('stone')], i: 'flower' });
+    expect(loaded.tiles[1]).toEqual({ b: ['grass'] });
   });
 
   it('loads version 2 files, whose pets were a yes or no, as orange dogs', () => {
