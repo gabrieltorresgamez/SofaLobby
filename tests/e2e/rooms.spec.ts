@@ -37,10 +37,11 @@ test('a house door leads to its owner\'s room: doorbell, privacy, lock, sending 
   for (const dx of [-1, 1]) for (let i = 0; i < 2; i++) await send(ana.page, { type: 'place', x: door[0] + dx, y: door[1], thing: 'wood' });
   await expect.poll(() => tileAt(ana.page, door[0] + 1, door[1])).toEqual({ b: ['grass', 'wood', 'wood'] });
 
-  // a door goes only in a wall; the gap's left half is the part not hidden behind the wall in front
+  // a door goes only in a wall; the gap's left half is the part not hidden behind the wall in front. The first tap is on a
+  // tile whose tiles in front are on the tidied patch, so no higher ground or flower from the wild covers it
   await walkTo(ana.page, door[0], door[1] + 2);
   await pickThing(ana.page, 'Door');
-  await tapAt(ana.page, door[0] - 1, door[1] + 2);
+  await tapAt(ana.page, door[0] - 1, door[1] + 1);
   await expect(ana.page.locator('#toast')).toHaveText('A door goes in a wall: put wood, stone or room wall blocks on both sides of it first.');
   await tapAt(ana.page, door[0], door[1], { left: 0.15 });
   await expect.poll(() => tileAt(ana.page, ...door)).toEqual({ b: ['grass'], i: 'door' });

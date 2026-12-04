@@ -653,7 +653,10 @@ function tryIsland(r: () => number, size: Size, name: string, id: string, plain:
     }
     return { shore: near, mid: hs.sort((a, b) => a - b)[hs.length >> 1], piece: piece[idx(x, y)] };
   };
-  const apart = (x: number, y: number, s: number, l: number, gap: number) => flats.every((f) => {
+  // the ponds' squares count too, at level -1: a home at level l keeps more than l steps off, so the slope down from it
+  // ends before the water
+  const pools: Flat[] = [];
+  const apart = (x: number, y: number, s: number, l: number, gap: number) => [...flats, ...pools].every((f) => {
     const d = Math.max(f.x - (x + s - 1), x - (f.x + f.s - 1), f.y - (y + s - 1), y - (f.y + f.s - 1)); // steps between them
     return d >= gap + 1 && d >= Math.abs(f.l - l);
   });
@@ -676,6 +679,28 @@ function tryIsland(r: () => number, size: Size, name: string, id: string, plain:
   if (!green) return null;
   flats.push(green);
   const [bx, by] = [green.x + 3, green.y + 3];
+  // the ponds: as far inland as there is room, clear of the flats, and far apart. Kept before the homes, or the homes take
+  // every spot on a small island; a home that then does not fit gets the room back, and the ponds are looked for again after
+  // the homes. Where a whole pond does not fit, a little one of 3 by 3 tiles
+  const RAD = size === 'huge' ? 2.8 : 2.2;
+  const dig = () => {
+    for (let k = pools.length; k < L.ponds; k++) {
+      let pool: Flat | null = null;
+      best = -Infinity;
+      for (const ps of [2 * Math.floor(RAD) + 1, 3]) {
+        for (let y = 0; y <= w - ps; y++) for (let x = 0; x <= w - ps; x++) {
+          const q = square(x, y, ps);
+          if (!q || q.shore < 2 || !apart(x, y, ps, -1, 1) || pools.some((o) => Math.hypot(o.x - x, o.y - y) <= 12)) continue;
+          const score = 2 * q.shore + r() * 4;
+          if (score > best) [pool, best] = [{ x, y, s: ps, l: -1 }, score];
+        }
+        if (pool) break;
+      }
+      if (!pool) return;
+      pools.push(pool);
+    }
+  };
+  dig();
   // the homes: the first half round the green at its level, the rest further off at the level of the land, up on the
   // hills. The hilltops go in between: they need a square well inland, and the homes further off fit round them
   const gap = size === 'small' || plain ? 1 : 2, minShore = size === 'small' || plain ? 1 : 2, spread = size === 'small' ? 2 : w / 5;
@@ -690,6 +715,7 @@ function tryIsland(r: () => number, size: Size, name: string, id: string, plain:
       const score = Math.hypot(q.x + S / 2 - bx, q.y + S / 2 - by) + r() * spread;
       if (score < best) [home, best] = [{ x: q.x, y: q.y, s: S, l }, score];
     }
+    if (!home && pools.length) { pools.length = 0; return placeHome(k); }
     if (home) { flats.push(home); homes.push(home); }
     return !!home;
   };
@@ -704,10 +730,12 @@ function tryIsland(r: () => number, size: Size, name: string, id: string, plain:
       if (q.shore < 3 || !apart(q.x, q.y, S, l, 2)) continue;
       if (l + r() > best) [top, best] = [{ x: q.x, y: q.y, s: S, l }, l + r()];
     }
+    if (!top && pools.length) { pools.length = 0; k--; continue; }
     if (!top && !plain) return null;
     if (top) { flats.push(top); tops.push(top); }
   }
   for (let k = near; k < SIZES[size].homes; k++) if (!placeHome(k)) return null;
+  dig();
   const held = new Uint8Array(N), level = new Int32Array(N);
   for (const f of flats) for (let y = f.y; y < f.y + f.s; y++) for (let x = f.x; x < f.x + f.s; x++) { held[idx(x, y)] = 1; level[idx(x, y)] = f.l; }
   // how high the flats make the land around them: water goes only where this is below 0, out of their way
@@ -717,18 +745,11 @@ function tryIsland(r: () => number, size: Size, name: string, id: string, plain:
 
   // ponds, and a river from a pond to the sea, at sea level: water has no height
   const fresh = new Uint8Array(N);
-  const ponds: [number, number][] = [];
-  for (let k = 0; k < L.ponds; k++) {
-    const spots: [number, number][] = [];
-    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
-      if (shore[idx(x, y)] >= (w > 32 ? 6 : 4) && lift[idx(x, y)] <= -4 && ponds.every(([px, py]) => Math.hypot(px - x, py - y) > 12)) spots.push([x, y]);
-    }
-    if (!spots.length) break;
-    const [px, py] = pick(spots);
-    ponds.push([px, py]);
-    const rad = size === 'huge' ? 2.8 : 2.2;
+  const ponds: [number, number][] = pools.map((o) => [o.x + (o.s >> 1), o.y + (o.s >> 1)]);
+  pools.forEach(({ s }, k) => {
+    const [px, py] = ponds[k], rad = s === 3 ? 1.5 : RAD;
     for (let y = py - 3; y <= py + 3; y++) for (let x = px - 3; x <= px + 3; x++) if (Math.hypot(x - px, y - py) <= rad) fresh[idx(x, y)] = 1;
-  }
+  });
   const rivers: [number, number][][] = [];
   const meander = noise(r, w, 5);
   for (let k = 0; k < L.rivers && k < ponds.length; k++) {
@@ -860,8 +881,8 @@ function tryIsland(r: () => number, size: Size, name: string, id: string, plain:
     if (!land[idx(x, y)] || isWater(t) || t.i || held[idx(x, y)] || t.b[0] === 'bridge' || top(t) === 'path') continue;
     const ground = top(t), roll = r();
     if (ground === 'stone') { if (roll < 0.22) t.i = 'rock'; continue; }
+    if (byFresh(x, y)) { if (roll < 0.35) t.i = 'reeds'; continue; } // on a sandy bank too
     if (ground === 'sand') { if (roll < 0.02) t.i = 'rock'; continue; }
-    if (byFresh(x, y)) { if (roll < 0.35) t.i = 'reeds'; continue; }
     // the chance of each, one after the other: a roll below the first gives a tree, below the next a bush, and so on
     const chances: [string, number][] = [
       ['tree', wood(x, y) > 0.62 ? 0.32 : 0.04], ['bush', wood(x, y) > 0.52 ? 0.08 : 0.005],

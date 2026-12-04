@@ -64,6 +64,21 @@ describe.each(sizes)(`a new %s island (seeds ${SEEDS.join(', ')})`, (size) => {
     }
   });
 
+  it('has a pond of fresh water, at least 3 by 3, even on a small island', () => {
+    for (const is of islands) {
+      // fresh water: water the sea cannot reach without passing under a bridge
+      const w = is.w, sea = new Uint8Array(w * w), todo = [0];
+      for (sea[0] = 1; todo.length;) {
+        const i = todo.pop()!;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const x = (i % w) + dx, y = ((i / w) | 0) + dy, j = y * w + x;
+          if (x >= 0 && y >= 0 && x < w && y < w && !sea[j] && isWater(is.tiles[j])) { sea[j] = 1; todo.push(j); }
+        }
+      }
+      expect(is.tiles.filter((t, i) => isWater(t) && !sea[i]).length).toBeGreaterThanOrEqual(9);
+    }
+  });
+
   it.runIf(['large', 'huge'].includes(size))('has a nearly flat hilltop where a home can go after a little work, and a way up to it', () => {
     for (const is of islands) {
       const [bx, by] = boardAt(is);
