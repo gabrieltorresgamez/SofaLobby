@@ -395,7 +395,8 @@ export class Game {
         const from = this.players.get(m.id);
         const o = this.offers.get(`${m.id}>${p.id}`);
         this.offers.delete(`${m.id}>${p.id}`);
-        if (!from || !o) return this.deny(p, 'offer-gone', { name: from?.char.name ?? '' });
+        // an accept counts only for the terms its sender saw: a swapped offer is gone
+        if (!from || !o || (m.on && (o.give !== m.give || o.want !== m.want))) return this.deny(p, 'offer-gone', { name: from?.char.name ?? '' });
         if (!m.on) return this.deny(from, 'offer-no', { name: p.char.name });
         // both still hold what the offer named
         if ((o.give && !(is.bags[from.fp]?.[o.give] > 0)) || (o.want && !(is.bags[p.fp]?.[o.want] > 0))) {

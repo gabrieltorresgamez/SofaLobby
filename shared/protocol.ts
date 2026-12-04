@@ -25,7 +25,7 @@
 //   adopt   {kind, colour}                  adopt a pet at the notice board
 //   use     {x, y}                          flip the switch at (x, y), standing next to it
 //   offer   {id, give, want}                offer a player a trade of rare items; either may be "" (a gift, or a wish)
-//   deal    {id, on}                        accept (on) or turn down the offer from player id
+//   deal    {id, on, give, want}            accept (on) or turn down the offer from player id; an accept names the terms it saw
 //   kick    {id} / ban {id}                 host only
 //   nobuild {id, on}                        host only: switch building off or on for a player
 //   hand    {plot, id}                      host only: hand a plot to a player (lost key)
@@ -110,7 +110,7 @@ export type ClientMsg =
   | { type: 'door'; mode: DoorMode }
   | { type: 'hand'; plot: number; id: string }
   | { type: 'offer'; id: string; give: string; want: string }
-  | { type: 'deal'; id: string; on: boolean }
+  | { type: 'deal'; id: string; on: boolean; give: string; want: string }
   | { type: 'weather'; city: string }
   | { type: 'sun'; on: boolean };
 
@@ -197,7 +197,7 @@ const SHAPES: Record<string, Record<string, V>> = {
   ban: { id: re(ID_RE) },
   hand: { plot: int(0, MAX_HOMES - 1), id: re(ID_RE) },
   offer: { id: re(ID_RE), give: oneOf(() => ['', ...RARES()]), want: oneOf(() => ['', ...RARES()]) },
-  deal: { id: re(ID_RE), on: bool },
+  deal: { id: re(ID_RE), on: bool, give: oneOf(() => ['', ...RARES()]), want: oneOf(() => ['', ...RARES()]) },
   weather: { city: str(60) },
   sun: { on: bool },
 };

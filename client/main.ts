@@ -934,7 +934,7 @@ function updatePrompt() {
     put(b, offer.give && !offer.want ? 'Thank you' : 'Accept');
     const answer = (on: boolean) => () => {
       S.offers.shift();
-      send({ type: 'deal', id: offer.from, on });
+      send({ type: 'deal', id: offer.from, on, give: offer.give, want: offer.want });
       updatePrompt();
     };
     b.onclick = answer(true);

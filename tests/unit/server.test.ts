@@ -439,13 +439,18 @@ describe('walking, sitting and building', () => {
     expect(h.last('deny')).toMatchObject({ reason: 'offer-gone', name: 'Mika' });
     h.send({ type: 'offer', id: j.id, give: 'golden-tree', want: 'golden-bench' });
     expect(j.last('offer')).toEqual({ type: 'offer', from: h.id, give: 'golden-tree', want: 'golden-bench' });
-    j.send({ type: 'deal', id: h.id, on: false });
+    j.send({ type: 'deal', id: h.id, on: false, give: 'golden-tree', want: 'golden-bench' });
     expect(h.last('deny')).toMatchObject({ reason: 'offer-no', name: 'Mika' });
     expect(g.island.bags[jf]).toEqual({ 'golden-bench': 1 });
-    j.send({ type: 'deal', id: h.id, on: true }); // the offer is gone once answered
+    j.send({ type: 'deal', id: h.id, on: true, give: 'golden-tree', want: 'golden-bench' }); // the offer is gone once answered
     expect(j.last('deny')).toMatchObject({ reason: 'offer-gone' });
     h.send({ type: 'offer', id: j.id, give: 'golden-tree', want: 'golden-bench' });
-    j.send({ type: 'deal', id: h.id, on: true });
+    h.send({ type: 'offer', id: j.id, give: '', want: 'golden-bench' }); // swapped as j accepts the first
+    j.send({ type: 'deal', id: h.id, on: true, give: 'golden-tree', want: 'golden-bench' });
+    expect(j.last('deny')).toMatchObject({ reason: 'offer-gone' });
+    expect(g.island.bags[jf]).toEqual({ 'golden-bench': 1 });
+    h.send({ type: 'offer', id: j.id, give: 'golden-tree', want: 'golden-bench' });
+    j.send({ type: 'deal', id: h.id, on: true, give: 'golden-tree', want: 'golden-bench' });
     expect(g.island.bags[hf]).toEqual({ 'golden-tree': 1, 'golden-bench': 1 });
     expect(g.island.bags[jf]).toEqual({ 'golden-tree': 1 });
     expect(h.last('traded')).toEqual({ type: 'traded', with: 'Mika', got: 'golden-bench', gave: 'golden-tree' });
@@ -453,7 +458,7 @@ describe('walking, sitting and building', () => {
     // a gift, and an offer that dies when its maker leaves
     h.send({ type: 'offer', id: j.id, give: 'golden-tree', want: '' });
     h.session.closed();
-    j.send({ type: 'deal', id: h.id, on: true });
+    j.send({ type: 'deal', id: h.id, on: true, give: 'golden-tree', want: '' });
     expect(j.last('deny')).toMatchObject({ reason: 'offer-gone' });
     expect(g.island.bags[jf]).toEqual({ 'golden-tree': 1 });
   });
