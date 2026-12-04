@@ -46,7 +46,7 @@ test.describe('step 4: saving and plots', () => {
     const file = await saveFile(host.page);
     expect(file.name).toBe('Keep-Isle.sofalobby.json');
     const save = JSON.parse(file.text);
-    expect(save.version).toBe(5);
+    expect(save.version).toBe(6);
     expect(save.island.plots[benPlot.i].owner.name).toBe('Ben');
     expect(file.text).not.toContain(await ben.page.evaluate(() => localStorage.getItem('sofa.key')!.replaceAll('"', '')));
 

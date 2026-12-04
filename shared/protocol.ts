@@ -61,7 +61,7 @@
 //   gift    {item, from}                          a villager gave you a rare item
 //   offer   {from, give, want}                    a player offers you a trade
 //   traded  {with, got, gave}                     a trade went through
-//   weather {kind}                                clear, clouds, fog, rain, snow or storm; null when off
+//   weather {kind, rainbow?}                      clear, clouds, fog, rain, snow or storm; null when off. rainbow: rain has just cleared
 //   weather-city {city, sun}                      to the host only: the city the weather follows ("" when off), and whether the sun does
 //   sun     {part}                                the part of the day in the host's city; null: each player's own clock
 
@@ -115,7 +115,7 @@ export type ClientMsg =
   | { type: 'sun'; on: boolean };
 
 export type ServerMsg =
-  | { type: 'welcome'; you: string; code: string; host: boolean; island: Island; players: PlayerView[]; villager: Villager | null; weather: string | null; sun: Part | null }
+  | { type: 'welcome'; you: string; code: string; host: boolean; island: Island; players: PlayerView[]; villager: Villager | null; weather: string | null; rainbow?: boolean; sun: Part | null }
   | { type: 'fail'; reason: FailReason; cap?: number; detail?: string }
   | { type: 'joined' | 'player'; player: PlayerView }
   | { type: 'left'; id: string }
@@ -136,11 +136,11 @@ export type ServerMsg =
   | { type: 'gift'; item: string; from: string } // from 'chest': found in a little island's chest
   | { type: 'offer'; from: string; give: string; want: string }
   | { type: 'traded'; with: string; got: string; gave: string }
-  | { type: 'weather'; kind: string | null }
+  | { type: 'weather'; kind: string | null; rainbow?: boolean }
   | { type: 'weather-city'; city: string; sun: boolean }
   | { type: 'sun'; part: Part | null };
 
-export type FailReason = 'invalid' | 'closed' | 'full' | 'removed' | 'name' | 'save' | 'busy' | 'elsewhere';
+export type FailReason = 'invalid' | 'closed' | 'full' | 'removed' | 'name' | 'save' | 'busy' | 'elsewhere' | 'restart';
 
 const KEY_RE = /^[0-9a-f]{64}$/;
 export const CODE_RE = /^[A-Za-z0-9_-]{22}$/;
@@ -149,7 +149,8 @@ export const MAX_SMALL = 2048; // bytes for every message except load
 export const MAX_LOAD = 600_000;
 
 /** Removes control characters and surrounding space, so labels and bubbles stay one clean line. */
-const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').trim();
+/** Text as players may send it: no control characters or line breaks, no space round it. */
+export const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '').trim();
 
 type V = (v: unknown) => boolean;
 const str = (max: number, min = 0): V => (v) => typeof v === 'string' && clean(v).length >= min && v.length <= max * 2 && clean(v).length <= max;

@@ -12,6 +12,7 @@ const is = () => {
   i.plots[0].room.door = 'locked';
   i.plots[0].room.tiles[10] = { b: ['floor', 'wall'] };
   i.plots[0].room.tiles[20].i = 'sofa';
+  i.tiles[i.tiles.findIndex((t) => t.b.join() === 'grass' && !t.i)] = { b: ['grass'], i: 'tree', p: 20426 }; // planted, growing
   return i;
 };
 
@@ -77,6 +78,26 @@ describe('save file', () => {
     expect(bad((c) => { c.island.progress = { flowers: -1 }; })).toMatch(/progress/);
     expect(bad((c) => { c.island.id = '../etc'; })).toMatch(/id/);
     expect(bad((c) => { c.island.tiles = c.island.tiles.map((t) => t.replace('|board', '')); })).toMatch(/notice board/);
+  });
+
+  it('keeps the day each planted tree was planted, refuses a damaged one, and reads trees from before version 6 as grown', () => {
+    const s = toSave(is());
+    const k = s.island.tiles.indexOf('grass|tree@20426');
+    expect(k).toBeGreaterThanOrEqual(0);
+    const bad = (tile: string) => fromSave({ ...s, island: { ...s.island, tiles: s.island.tiles.map((t, i) => (i === k ? tile : t)) } });
+    for (const t of ['grass|bench@20426', 'grass|tree@', 'grass|tree@-1', 'grass|tree@1e5', 'grass|tree@1234567', 'grass|tree@1@2']) expect(bad(t), t).toMatch(/planting day/);
+    const v5 = { ...s, version: 5, island: { ...s.island, tiles: s.island.tiles.map((t) => t.replace(/@\d+$/, '')) } };
+    expect((fromSave(v5) as Island).tiles[k]).toEqual({ b: ['grass'], i: 'tree' });
+  });
+
+  it('cleans names and mottos from a file as typed ones are, and refuses a name that is nothing else', () => {
+    const s = toSave(is());
+    s.island.name = '\u0000Saved  Isle\n';
+    s.island.plots[0].owner = { fp: 'f'.repeat(64), name: 'Mi\u0007ka', motto: 'hel\u009flo\r' };
+    const back = fromSave(s) as Island;
+    expect(back.name).toBe('Saved Isle');
+    expect(back.plots[0].owner).toMatchObject({ name: 'Mika', motto: 'hello' });
+    expect(fromSave({ ...s, island: { ...s.island, name: '\u0001\u0002 ' } })).toMatch(/island name/);
   });
 
   it('packs runs of a block, so a tower stays short, and still reads version 3 tiles written out', () => {

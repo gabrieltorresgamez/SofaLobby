@@ -4,7 +4,7 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { AIR, ASKS, BAG_MAX, item, LIMITS, placeables, RARES, REQUESTS, requestMatches, requestOpen, VILLAGERS, WATER, WISHES, type Size } from '../shared/content.ts';
 import {
-  at, base, canBuildAt, canStep, EXIT, findPath, floors, generate, gridOf, ground, height, inTheWay, isShared, isWater, newRoom, placeDeny, place, plotAt, remove, removeDeny, run,
+  at, base, canBuildAt, canStep, dayOf, EXIT, findPath, floors, generate, gridOf, ground, height, inTheWay, isShared, isWater, newRoom, placeDeny, place, plotAt, remove, removeDeny, run,
   shallow, siteDeny, siteToDo, siteWork, spawnTile, standsAt, stepKind, swaps,
   type Island, type Plot,
 } from '../shared/island.ts';
@@ -31,7 +31,7 @@ const DEFAULTS: Settings = {
 export interface Conn { send(text: string): void; close(): void }
 
 // z: the block's level (none for a thing); swap: ground painted over `was`; above: what was on the placed block then
-interface Undo { kind: 'place' | 'remove' | 'swap'; room: number; x: number; y: number; thing: string; z?: number; was?: string; above?: string }
+interface Undo { kind: 'place' | 'remove' | 'swap'; room: number; x: number; y: number; thing: string; z?: number; was?: string; above?: string; planted?: number }
 
 interface Player {
   id: string;
@@ -126,6 +126,16 @@ export class Lobby {
         if (host) g.send(host, { type: 'autosave', save: toSave(g.island) });
       }
     }
+  }
+
+  /** The server is stopping: each host present gets a fresh autosave first, then everyone is told and let go. */
+  shutdown() {
+    for (const g of new Set(this.islands.values())) {
+      const host = [...g.players.values()].find((p) => p.fp === g.hostFp);
+      if (host) g.send(host, { type: 'autosave', save: toSave(g.island) });
+      for (const p of [...g.players.values()]) g.remove(p, 'restart');
+    }
+    this.log('server stopping: autosaves sent');
   }
 
   open(island: Island, key: string): Game | null {
@@ -225,7 +235,7 @@ export class Game {
   nextVillager: number;
   offers = new Map<string, { give: string; want: string }>(); // trade offers, by "from>to" player ids
   // the host's city for the weather: kept here only, never sent to anyone but the host, and not saved
-  weather: { city: string; lat: number; lon: number; kind: string; at: number; days?: [number, number][] } | null = null;
+  weather: { city: string; lat: number; lon: number; kind: string; at: number; days?: [number, number][]; rainbow?: boolean } | null = null;
   // with sunOn, the time of day follows the sun in that city: only the part of the day is sent, never the times
   sunOn = false;
   part: Part | null = null;
@@ -329,7 +339,7 @@ export class Game {
       type: 'welcome', you: p.id, code: this.code, host: fp === this.hostFp,
       island: { ...this.island, plots: this.publicPlots(), bags: {} },
       players: [...this.players.values()].map((q) => this.view(q, p)),
-      villager: this.villagerView(), weather: this.weather?.kind || null, sun: this.part,
+      villager: this.villagerView(), weather: this.weather?.kind || null, ...(this.weather?.rainbow ? { rainbow: true } : {}), sun: this.part,
     });
     if (fp === this.hostFp && this.weather) this.send(p, { type: 'weather-city', city: this.weather.city, sun: this.sunOn });
     this.each((q) => (q === p ? null : { type: 'joined', player: this.view(p, q) }));
@@ -462,7 +472,7 @@ export class Game {
           const lvl = m.z ?? t.b.length, swap = swaps(t, m.thing, lvl), was = t.b[m.thing === WATER ? 0 : lvl - 1];
           if (item(m.thing)?.rare && !this.takeRare(p, p.room, m.x, m.y, m.thing)) return;
           const mark = this.marked(p.room, m.x, m.y);
-          place(g, m.x, m.y, m.thing, m.z);
+          place(g, m.x, m.y, m.thing, m.z, false, dayOf(this.lobby.now())); // a tree starts as a sapling
           this.tidied(mark, m.x, m.y);
           // turning land into water is undone by putting its block back; painted ground by painting the old one back
           const u = { room: p.room, x: m.x, y: m.y };
@@ -475,12 +485,12 @@ export class Game {
         }
         const why = removeDeny(g, m.x, m.y, m.z);
         if (why) return this.deny(p, why, { x: m.x, y: m.y });
-        const z = m.z ?? (t.i ? undefined : t.b.length - 1);
+        const z = m.z ?? (t.i ? undefined : t.b.length - 1), planted = z === undefined ? t.p : undefined;
         const mark = this.marked(p.room, m.x, m.y);
         const thing = remove(g, m.x, m.y, m.z);
         this.tidied(mark, m.x, m.y);
         this.giveRare(p, p.room, m.x, m.y, thing);
-        this.pushUndo(p, { kind: 'remove', room: p.room, x: m.x, y: m.y, thing, z });
+        this.pushUndo(p, { kind: 'remove', room: p.room, x: m.x, y: m.y, thing, z, planted }); // an undone tree keeps its age
         return this.tileChanged(p, p.room, m.x, m.y);
       }
       case 'undo': {
@@ -502,7 +512,7 @@ export class Game {
           // back where it was taken from: at its level, not painted over the ground
           if (placeDeny(ug, u.x, u.y, u.thing, u.z, true)) return this.deny(p, 'undo');
           if (item(u.thing)?.rare && !this.takeRare(p, u.room, u.x, u.y, u.thing)) return;
-          place(ug, u.x, u.y, u.thing, u.z, true);
+          place(ug, u.x, u.y, u.thing, u.z, true, u.planted);
         }
         return this.tileChanged(p, u.room, u.x, u.y);
       }
@@ -724,9 +734,12 @@ export class Game {
       w.days = rise.flatMap((r, i): [number, number][] => (typeof r === 'number' && typeof set[i] === 'number' ? [[r * 1000, (set[i] as number) * 1000]] : []));
       this.sunTick(this.lobby.now());
       const kind = weatherKind(code);
-      if (kind === w.kind) return;
+      // rain that has just cleared leaves a rainbow, until the next reading
+      const rainbow = kind === 'clear' && (w.kind === 'rain' || w.kind === 'storm');
+      if (kind === w.kind && rainbow === !!w.rainbow) return;
       w.kind = kind;
-      this.broadcast({ type: 'weather', kind });
+      w.rainbow = rainbow;
+      this.broadcast({ type: 'weather', kind, ...(rainbow ? { rainbow } : {}) });
     } catch {
       this.lobby.log('weather lookup failed');
     }

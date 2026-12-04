@@ -229,10 +229,11 @@ Joining and saving:
 - The island keeps running when the host leaves, as long as someone is on it.
 - The host downloads a save file and loads it later to continue. The save holds blocks, homes, rooms, pets and request progress.
 - While the host is connected, their browser receives an autosave every minute. It is kept on the host's device and offered on the start screen. Only the newest autosave is kept, and the host can delete it from the menu.
+- When the server is stopped (a restart or a redeploy), it first sends each host who is there a fresh autosave, then tells everyone: the host that the island is saved on their device and can go on from the start screen, the others that the host can open it again and share the new link. It waits for that to go out, at most 3 seconds.
 - Each device creates a secret player key on first start and keeps it. The save stores a fingerprint of that key per plot, so a player gets their plot back only with the matching key. The fingerprint is mixed with the island's own random id, so it is different on every island.
 - If a player loses their key (new phone, cleared browser), the host can hand the home back to them.
 - The save file carries a version number. The game refuses a file with a version it does not know, with a clear message. Blocks and items are stored by name, so a save still loads after new ones are added.
-- Version 2 added rooms. Version 3 turned the yes-or-no pet into a kind and a colour, and added bags of rare items. Version 4 packs a run of the same block as name*count, so a tower 256 high stays a short line in the file. Version 5 allows "air", a gap in a column under an overhang, never at either end. Older files go through one upgrade step per version before they are checked, so version 1, 2, 3 and 4 files still load: version 1 gets an empty room on every plot, and a version 2 pet becomes an orange dog.
+- Version 2 added rooms. Version 3 turned the yes-or-no pet into a kind and a colour, and added bags of rare items. Version 4 packs a run of the same block as name*count, so a tower 256 high stays a short line in the file. Version 5 allows "air", a gap in a column under an overhang, never at either end. Version 6 keeps the day a player planted a tree, as "|tree@20426", in whole days since 1970 (UTC): a day, not a time, and only on trees. Older files go through one upgrade step per version before they are checked, so version 1 to 5 files still load: version 1 gets an empty room on every plot, a version 2 pet becomes an orange dog, and trees from before version 6 are grown.
 - One message to the server holds at most 600 KB, and loading sends the whole save in one. A save bigger than that is refused on the device, with a message, before it is sent.
 
 ## Security
@@ -323,6 +324,9 @@ Later:
 - [x] Snow that lies on things while it snows. See Snow that lies on things.
 - [x] Sitting on the ground, on a ledge or a roof's edge, and on the beach by the water. See Sitting anywhere.
 - [x] Requests that teach tidying a patch before the home, and the campfire requests. See Requests for tidying and the campfire.
+- [x] Seasons by the player's clock, and touches at dusk: fireflies by reeds, and a rainbow after rain. See A day that goes round.
+- [x] Trees that grow: a tree a player plants is a sapling on its first day, young on the next two, and grown from the third, with a shadow to match. Days turn at midnight UTC for everyone, by the server's clock when planted and each player's when drawn. Trees that came with the island, and the golden tree, are grown. Taking a tree up and putting it back starts it again as a sapling; undo puts it back as old as it was. A young tree blocks the way as a grown one does, and blossoms only when grown.
+- [x] Photo mode, from the menu: the buttons go away and a small bar stays, with a switch for names and speech bubbles, Save the picture and Done (or Escape). Walking, turning and zooming still frame the shot; the chat, the tools and the build cursor are put away. The picture is a PNG of the island view at the screen's own sharpness, named after the island, made in the browser: it goes nowhere else. The bar is not in it.
 - [x] A golden hour that looks like one: sunlight from the morning to the golden hour, with shadows from blocks, trees, furniture and characters, and sides lit warm towards the sun and cool away from it. See A day that goes round.
 
 Notes for real-time weather:
@@ -331,6 +335,7 @@ Notes for real-time weather:
 - The host types a city in the menu. The game does not read the device's location, and weather is off until the host switches it on.
 - Players see the weather but never the city's name. Weather still hints at where the host lives, so the menu says this next to the city field. The city stays in the server's memory: it is not sent to players and not saved.
 - The server, never a browser, asks Open-Meteo (OpenMeteo GmbH, Switzerland; servers in Europe and North America): once to find the city, then for the current weather every 15 minutes while someone plays. The host can look up a city at most every 10 seconds. This is the game's only outgoing connection from the homelab. The free API is for non-commercial use, and the menu credits Open-Meteo and GeoNames as their licence asks.
+- When rain or a storm clears to a clear sky, the server sends a rainbow with the weather, until the next reading 15 minutes later. A player who joins meanwhile gets it too.
 - Rain and snow fall in steps, eight a second, under the names and bubbles. Fog, clouds and storms dim the terrain, not the characters. The weather's name shows next to the island's name for everyone, which is all that shows with reduced motion.
 - Weather is decoration only. It never blocks building or walking.
 
@@ -350,6 +355,9 @@ Built on 4 December 2026.
 - It goes with the weather: clouds and storms mute the golden hour halfway to day and darken the dusk, fog pales the morning, and rain at night is darker still.
 - The sun is out from the morning to the golden hour, in clear weather or with the weather off: low in the east-north-east in the morning, high in the south by day, and low in the south-west in the golden hour. Blocks, trees, furniture and characters throw shadows away from it onto the ground, the water and the tops of blocks: long in the morning and the golden hour, short by day. A shadow keeps the colour under it, only darker and a little cool. In the morning and the golden hour, a side facing the sun is lit warm and a side turned away from it is cool; by day the sides keep their 85% and 72%. A thing standing in another's shadow is in shade all over. A character's shadow lies only on open ground at their feet, stops at walls and steps, and waits on the ground below during a fall; a swimmer has none. The shadows turn with the view. From dusk, under clouds, in fog, rain, snow or a storm, and in rooms there is no sun.
 - The shadows are worked out once and kept. After a change, only those near what changed are worked out again, so a zoom, a pan and the 800 ms steps cost nothing more. Measured with Playwright, a whole new picture takes 1 to 3 ms more on a medium island (6 to 9 ms in all) and 10 to 22 ms more on a huge one (110 to 190 ms in all).
+- The seasons go by each player's own clock, as the day does: spring from March, summer from June, autumn from September, winter from December, in the north for everyone. In autumn each tree is still green, turning lime, orange or coral red, chosen by its place on the island so a turn of the view keeps the colours. There is no yellow: the flowers' yellow reads as orange on a tree, and a clear one would pass for the rare golden tree. In spring one grown tree in four is a cherry in full pink bloom with white flecks, half have pink and white blossom scattered over their leaves, a different scatter on each, and the rest stay green. Saplings and young trees do not blossom. Summer and winter keep the green, and winter has its snow when it snows. The rare golden tree stays gold. Every autumn colour keeps the contrast of the other top faces, and a test checks it.
+- Fireflies come out at dusk and stay through the night, over a third of the water within two tiles of reeds: reeds grow by ponds and rivers, and where a player plants them. Each drifts slowly and flashes for a second or two, then stays dark for longer, at its own pace. With reduced motion they hang still and lit. There are none in rain, snow or a storm, or in rooms.
+- A rainbow after rain shows only in the golden hour: a faint arc of six bands over the side of the screen the shadows point to, away from the sun, behind everyone. It fades in over 3 seconds and out over 1, and fades the same with reduced motion, because it does not move.
 - The Look and colour rules hold: every top face keeps 3:1 against the ink at every part of the day in every weather (the lowest is dusk under clouds), every side 2.45:1 (roof coral's side on a rainy night), a top in a shadow 3:1, or 2.45:1 in the golden hour (the water, 2.56), and a sunlit side 2.45:1 (the lowest is 2.87). A test checks each one. Colours do not animate: the tint changes in one step when the part of the day changes.
 
 ## Snow that lies on things
@@ -493,10 +501,11 @@ Motion is small and quick for things players do all the time, and saved up for t
 | Placing and removing a block | Confirms the tap was heard | Very often | A placed block drops 4 px and settles from 106% to 100% size in 120 ms. A removed block shrinks to 90% and fades in 100 ms. A path or carpet laid into the ground does the same with its flat face only, and without the drop. A bridge moves as its deck on posts |
 | Speech bubbles and typing | Makes new chat noticeable without a sound | Often | A bubble grows from 95% to 100% and fades in over 150 ms. Older bubbles slide up 200 ms. The typing bubble shows three dots that pulse in turn |
 | Chat log and name labels | Shows what is new without disturbing reading | Often | A new chat log line fades in and slides up 8 px in 150 ms. Older lines never move on their own. A name label fades in over 150 ms when its character appears, and glides to its new place in 150 ms when labels re-stack |
-| Buttons, drawer and messages | Feedback, and showing where a panel came from | Often to sometimes | A pressed button shrinks to 97% in 160 ms. The "More" drawer slides up from the bottom edge in 250 ms and leaves the same way. "Island saved" slides down from the top in 200 ms. The prompt at the bottom (a home, the doorbell, a trade offer) fades in and rises 8 px in 150 ms, and goes at once; with reduced motion it only fades |
+| Buttons, drawer and messages | Feedback, and showing where a panel came from | Often to sometimes | A pressed button shrinks to 97% in 160 ms. The "More" drawer slides up from the bottom edge in 250 ms and leaves the same way. "Island saved" slides down from the top in 200 ms. The prompt at the bottom (a home, the doorbell, a trade offer) and the photo bar fade in and rise 8 px in 150 ms, and go at once; with reduced motion they only fade. Photo mode puts the buttons away at once |
 | Where a home could go | Avoids a sudden change in the world | Sometimes | The square for a home, in the plot's lighter green with its corner marks, fades in over 150 ms when it appears. It does not move when it shifts with the character's walk. The marks on tiles still to tidy come and go at once: the tile's own place or remove motion shows the change |
 | View changes | Avoids a sudden jump | Sometimes | The view glides back to the character in 250 ms. Zoom steps take 150 ms. A block that hides the character fades to see-through in 150 ms. Going through a door fades the new view in over 200 ms |
 | Water, trees and grass | Makes the island feel alive | Always, but slow | Water's wave ticks shift in a three-frame cycle, one frame every 800 ms. A tree's leaves lean 1 px to each side in a cycle of four 800 ms steps. About one grass tile in eight has a small tuft that leans 1 px the same way. Each tree and tuft starts at a different point, so they never move in step. A campfire's flame changes height in the same steps |
+| Fireflies and the rainbow | Makes an evening by the water, and the end of the rain, feel like one | Dusk and night by reeds; rarely after rain | Fireflies drift a third of a tile on slow curves of 10 to 16 seconds and flash for a second or two, then stay dark for longer, each at its own pace. The rainbow does not move: it fades in over 3 seconds and out over 1. With reduced motion the fireflies hang still and lit, and the rainbow still fades |
 | Small signs of life | Cute, and shows who is present or idle | Always visible, but tiny | Characters blink every few seconds. The pet wags, hops once when its owner returns and sleeps with a floating "z". Characters have no arms, so a wave is two little hops in place in 600 ms, which stay with reduced motion as they are the only sign of it. Dance is a side-to-side hop until the player walks |
 | Rare happy moments | Delight | Rare | A finished request sends a burst of small block-coloured squares from the notice board for 900 ms, and the reward pops out of it. Claiming a plot draws the dashed line around it in 600 ms. When a plot is given up or freed, the line runs back in 300 ms. A golden gift shows a gold sparkle that rises 8 px above my name and fades, 600 ms in all. On joining, the island's tiles rise in a ripple from the middle within 500 ms. Adopting the pet shows three small hearts |
 
@@ -507,7 +516,8 @@ Motion rules:
 - Bounce is allowed only in the rare happy moments.
 - Moving things are drawn on their own layer above the ready-made terrain picture, so an animation never forces the whole island to be redrawn.
 - Water, trees and grass move in slow steps of a few frames, not smoothly, and all on the same 800 ms tick, so the terrain picture is drawn again once a step and not once for each of them. This keeps their cost low on phones: idle frames on a huge island stay at 60 a second.
-- The next terrain picture, for the next step or for a view that has moved on, is drawn behind the one on show, 4 ms a frame, and swapped in when it is done. Drawing it all at once took 50 to 150 ms and made a walk stutter on every step of the waves. Only a changed tile, a zoom, or a view that runs off the picture draws it at once.
+- The next terrain picture, for the next step of the waves, is drawn behind the one on show, 4 ms a frame, and swapped in when it is done. Drawing it all at once took 50 to 150 ms and made a walk stutter on every step of the waves. Only a changed tile, a zoom, or a view that jumps right off the picture draws it at once.
+- A pan or a walk only moves the picture: it is copied over by whole device pixels and only the strip it uncovers is drawn, the same way behind the one on show, or at once when the view nears the picture's edge. A strip is drawn for the time the picture was drawn for, so the waves and trees match across the seam. Before, every 64 pixels of a pan drew the whole picture again, which made fast pans stutter where the browser draws the canvas without the graphics card: in Chromium drawing in software, late frames in a fast pan fell from 33 to 2. A test checks that a moved picture matches the same picture drawn whole, but for the antialiasing of a wave dash where it crosses a seam.
 - Only things on screen animate, and everything pauses while the game's tab is hidden.
 - With the reduced-motion setting on, water, trees and grass stand still. Hops, drops, the ripple and the burst are replaced by short fades, and a finished request shows a still star instead.
 
@@ -571,6 +581,7 @@ Screen states:
 | Island full | "This island is full." with the player cap |
 | Connection lost | "Reconnecting…", retried automatically, then a "Try again" button |
 | Removed by the host | "The host removed you from this island." |
+| Server restarting | The host: "The server is restarting. Your island is saved on this device: continue it from the start screen in a moment." Everyone else: "The server is restarting. The host can open the island again in a moment, and share the new link." |
 | Save file invalid or unknown version | "This save file can't be loaded." with the reason |
 | Island saved | "Island saved" |
 | Link copied | "Link copied" |
@@ -627,7 +638,7 @@ Running it in the homelab:
 - The Pangolin resource must not require a Pangolin login, otherwise friends cannot open the island link. A passcode or share link is possible as an extra gate. To confirm in the installed Pangolin version.
 - The server counts rate limits per connection, so it does not depend on proxy headers.
 - The server sends text files compressed, in brotli or gzip: the game's script goes as a third of its size. Browsers keep the script and style, whose names change with each build, for a year, and check the other files again on each visit by their tag, which costs a short "not changed" answer. Game messages over 1 KB go compressed too: a huge island's 130 KB of tiles reaches a joining player as about 3 KB.
-- Restarting the container ends all running islands. Hosts continue from their save file or autosave.
+- Restarting the container ends all running islands. Each host who is there gets a fresh autosave first, and continues from it.
 - The game runs at https://sofa.fuet.ch, on the same Pangolin as fuet.ch and arc.fuet.ch, on a server in Switzerland. `PUBLIC_URL` is set to that address, because link previews need absolute links.
 - A Pangolin passcode or share link stops chat apps from loading the page, so shared links then show no preview.
 
@@ -674,6 +685,7 @@ Version 1.0 is done when all of these are true:
 - [x] A test confirms that input still works while an animation runs, and that reduced motion switches the listed motions off.
 - [x] The server rejects oversized, too-fast, unknown and forged messages, and a full island.
 - [x] No errors appear in the browser console during the session.
+- [x] A timing test pans a huge island in the golden hour, in Chromium drawing with the graphics card, alone after the other browser tests: no frame over 16 ms, no picture drawn at once, and at most five whole pictures, which the waves' steps draw.
 - [x] `docker compose up` starts the game with one command.
 - [x] The README covers running it, the settings and the Pangolin setup.
 
@@ -685,7 +697,7 @@ After 1.0, each feature is first checked against confidentiality and then engage
 
 The biggest risk is losing unsaved building, because a running island lives in memory only.
 
-- A server restart ends running islands. The host's autosave limits the loss to about a minute.
+- A server restart ends running islands. A planned one loses nothing while the host is there, because the server sends a fresh autosave before it stops. A crash still loses up to a minute.
 - If the host has left and the island then empties, everything built since the host's last autosave is lost.
 - Anyone who can reach the address can create an island. The server caps running islands, and a Pangolin passcode can restrict access further.
 - A host can load an edited save file. This is accepted for a cozy game among friends.

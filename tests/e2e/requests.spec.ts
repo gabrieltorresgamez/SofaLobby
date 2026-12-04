@@ -45,7 +45,7 @@ test.describe('step 5: requests, the pet and welcome hints', () => {
       const [x, y] = await nearTile(page, { avoid: used });
       used.push([x, y]);
       await tapTile(page, x, y);
-      await expect.poll(() => tileAt(page, x, y)).toEqual({ b: ['grass'], i: 'tree' });
+      await expect.poll(() => tileAt(page, x, y)).toEqual({ b: ['grass'], i: 'tree', p: Math.floor(Date.now() / 86_400_000) }); // a sapling, planted today
       await settle(page);
     }
     await expect(page.locator('#toast')).toContainText('Request done: Plant 3 trees on shared land');

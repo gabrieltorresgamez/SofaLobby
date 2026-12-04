@@ -119,6 +119,11 @@
       <button id="more-btn" aria-expanded="false" aria-controls="drawer" hidden>More</button>
     </div>
   </div>
+  <div id="photo-bar" role="toolbar" aria-label="Photo" hidden>
+    <label class="check"><input type="checkbox" id="photo-names" checked> Names and bubbles</label>
+    <button type="button" class="main" id="photo-save">Save the picture</button>
+    <button type="button" id="photo-done">Done</button>
+  </div>
 
   <dialog id="menu" aria-labelledby="menu-title">
     <div class="dialog-head"><h2 id="menu-title">Menu</h2><button type="button" class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>
@@ -159,6 +164,7 @@
       <div class="stack">
         <button type="button" id="save" class="main host-only">Save the island</button>
         <button type="button" id="copy-link">Copy the island link</button>
+        <button type="button" id="photo">Take a photo</button>
         <button type="button" id="relink" class="host-only">Replace the island link</button>
         <button type="button" id="delete-autosave" class="ink host-only">Delete the autosave</button>
       </div>

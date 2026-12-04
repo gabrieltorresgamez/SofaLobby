@@ -1,9 +1,9 @@
 import { AIR, ASKS, COLOURS, WATER, HATS, item, label as thingLabel, LIMITS, PET_COLOURS, PETS, placeables, REQUESTS, requestOpen, SIZES, SKIN_TONES, WISHES, type Size } from '../shared/content.ts';
 import {
-  at, boardAt, canBuildAt, findPath, floors, generate, gridOf, ground, height, inTheWay, isWater, laid, placeDeny, plotAt, removeDeny, run, shallow, siteNear, siteToDo, siteWork,
+  at, boardAt, canBuildAt, dayOf, findPath, floors, generate, gridOf, ground, height, inTheWay, isWater, laid, placeDeny, plotAt, removeDeny, run, shallow, siteNear, siteToDo, siteWork,
   type DoorMode, type Island, type Pet, type Plot, type Tile, type XYZ,
 } from '../shared/island.ts';
-import { clockPart, type Part } from '../shared/palette.ts';
+import { clockPart, seasonOf, type Part } from '../shared/palette.ts';
 import { CODE_RE, MAX_LOAD, type Char, type ClientMsg, type PlayerView, type ServerMsg, type Villager } from '../shared/protocol.ts';
 import { advance, besideTile, drawIcon, drawMap, mapTile, newRP, Renderer, snapRP, walkTo, type Anim, type Hit, type RP, type XY } from './render.ts';
 import { play, setMood, setSound, sound, unlock } from './sound.ts';
@@ -95,6 +95,8 @@ const S = {
   villager: null as { info: Villager; rp: RP } | null, // a visiting villager, on the island
   offers: [] as { from: string; give: string; want: string }[], // trades other players offer me
   weather: null as string | null, // clear, clouds, fog, rain, snow or storm, when the host turned it on
+  rainbow: false, // the rain has just cleared
+  photo: false, // photo mode: the buttons put away
   city: '', // the host only: the city the weather follows
   sunCity: false, // the host only: the time of day follows the sun there
   sun: null as Part | null, // the part of the day in the host's city, when it follows the sun there
@@ -172,6 +174,7 @@ const char = (): Char | null => store.get<Char>('sofa.char');
 function show(screen: 'start' | 'character' | 'hud' | null) {
   for (const id of ['start', 'character']) $(id).hidden = screen !== id;
   $('hud').hidden = screen !== 'hud' && !(screen === 'character' && S.island);
+  if (screen !== 'hud' && S.photo) photo(false, false);
   if (screen === 'start') renderStart();
   for (const c of document.querySelectorAll<HTMLCanvasElement>('.logo-sofa')) if (c.offsetParent) drawIcon(c, 'sofa');
 }
@@ -185,6 +188,7 @@ const STATES: Record<string, string> = {
   save: "This save file can't be loaded.",
   busy: 'The server has too many islands open right now. Try again later.',
   elsewhere: 'You opened this island somewhere else, so it closed here.',
+  restart: 'The server is restarting. The host can open the island again in a moment, and share the new link.',
   lost: "Couldn't reach the island.",
 };
 
@@ -417,6 +421,7 @@ function onMessage(m: ServerMsg) {
       S.offers = [];
       S.through = null;
       S.weather = m.weather;
+      S.rainbow = !!m.rainbow;
       S.sun = m.sun;
       S.city = '';
       setVillager(m.villager, now);
@@ -447,6 +452,9 @@ function onMessage(m: ServerMsg) {
       }
       if (m.reason === 'full') return state(`${STATES.full} It has room for ${m.cap} players.`, { label: 'Back to start', run: backToStart });
       if (m.reason === 'save') return state(`${STATES.save} ${m.detail ?? ''}`.trim(), { label: 'Back to start', run: backToStart });
+      if (m.reason === 'restart' && S.host) {
+        return state('The server is restarting. Your island is saved on this device: continue it from the start screen in a moment.', { label: 'Back to start', run: backToStart });
+      }
       return state(STATES[m.reason], { label: 'Back to start', run: backToStart });
     case 'joined': {
       const rp = newRP(m.player, gridOf(is!, m.player.room), now, true);
@@ -460,6 +468,7 @@ function onMessage(m: ServerMsg) {
     }
     case 'weather':
       S.weather = m.kind;
+      S.rainbow = !!m.rainbow;
       renderWeather();
       break;
     case 'weather-city':
@@ -656,7 +665,7 @@ function onMessage(m: ServerMsg) {
     case 'deny':
       return onDeny(m.reason, m.x, m.y, m.name);
     case 'save':
-      download(m.save);
+      download(new Blob([JSON.stringify(m.save, null, 1)], { type: 'application/json' }), `${(S.island?.name ?? 'island').replace(/[^\w-]+/g, '-')}.sofalobby.json`);
       return toast('Island saved');
     case 'autosave':
       store.set('sofa.autosave', { save: m.save, at: Date.now() });
@@ -804,9 +813,9 @@ function crossed(x: number, y: number, z?: number) {
   S.crossed = { x, y, z, until: performance.now() + 700 };
 }
 
-function download(save: unknown) {
-  const blob = new Blob([JSON.stringify(save, null, 1)], { type: 'application/json' });
-  const a = el('a', { href: URL.createObjectURL(blob), download: `${(S.island?.name ?? 'island').replace(/[^\w-]+/g, '-')}.sofalobby.json` });
+/** Hands a file made here to the browser to keep: a save, or a photo. */
+function download(blob: Blob, name: string) {
+  const a = el('a', { href: URL.createObjectURL(blob), download: name });
   document.body.append(a);
   a.click();
   a.remove();
@@ -1076,6 +1085,31 @@ $('relink').onclick = () => {
   if (confirm('Replace the island link? The old link stops working. Players on the island stay.')) send({ type: 'relink' });
 };
 $('save').onclick = () => send({ type: 'save' });
+
+// ---------- photo mode: the island with the buttons put away, and saved as a picture ----------
+function photo(on: boolean, focus = true) {
+  S.photo = on;
+  document.body.classList.toggle('photo', on);
+  $('photo-bar').hidden = !on;
+  const menu = $<HTMLDialogElement>('menu'), to = () => focus && $(on ? 'photo-save' : 'menu-btn').focus();
+  if (on) {
+    closeChat();
+    closeDrawer();
+    setTool('walk'); // no cursor in the picture; walking and turning still frame it
+  }
+  if (on && menu.open) {
+    menu.addEventListener('close', to, { once: true }); // after the dialog has handed the focus back to the island
+    menu.close();
+  } else to();
+}
+$('photo').onclick = () => photo(true);
+$('photo-done').onclick = () => photo(false);
+const photoNames = $<HTMLInputElement>('photo-names');
+$('photo-save').onclick = () => canvas.toBlob((b) => {
+  if (!b) return toast('The picture could not be made.');
+  // the canvas holds only the island, never the buttons: it is the picture as it is drawn
+  download(b, `${S.island?.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'Island'}.png`);
+}, 'image/png');
 $('delete-autosave').onclick = () => {
   if (!store.get('sofa.autosave')) return toast('There is no autosave on this device.');
   if (confirm('Delete the autosave on this device?')) {
@@ -1518,6 +1552,10 @@ document.addEventListener('keydown', (e) => {
   const target = e.target as HTMLElement;
   // shortcuts are off while typing and while a dialog or another screen is open
   if (!S.island || !$('character').hidden || document.querySelector('dialog[open]')) return;
+  if (S.photo) {
+    if (e.key === 'Escape') return photo(false);
+    if (/^(enter|b|[1-9])$/i.test(e.key)) return; // the chat and the tools are put away
+  }
   if (target.matches('input, select, textarea')) return;
   const k = e.key.toLowerCase();
   const m = me();
@@ -1645,7 +1683,7 @@ function drawBackdrop(now: number, reduced: boolean) {
   R.cam = { x: c + Math.cos(t) * 5, y: c + Math.sin(t) * 5 };
   R.draw({
     island: backdrop, inside: false, enterT0: -1e9, players: [], me: undefined, now, reduced, ring: null, crossed: null, anims: [],
-    claim: null, burst: null, hearts: null, gift: null, freed: null, joinT0: -1e9, pets: new Map(), part: clockPart(new Date()), weather: null,
+    claim: null, burst: null, hearts: null, gift: null, freed: null, joinT0: -1e9, pets: new Map(), part: clockPart(new Date()), season: seasonOf(new Date()), weather: null, rainbow: false,
   });
 }
 
@@ -1758,16 +1796,21 @@ function frame() {
   R.draw({
     island: viewGrid(), inside: myRoom() >= 0, enterT0: S.enterT0, rot: turns(),
     players: [...here(), ...villagerHere(), ...S.leaving.filter((p) => p.v.room === myRoom())].map(inView), me: m && inView(m), now, reduced,
-    ring, crossed: S.crossed && v(S.crossed), anims: S.anims.map(v), claim: S.claim, burst: S.burst, hearts: S.hearts, joinT0: S.joinT0,
-    site: S.site && myRoom() < 0 ? viewSquare(is.w, S.site[0], S.site[1]) : null,
+    ring: S.photo ? null : ring, crossed: S.crossed && !S.photo ? v(S.crossed) : null,
+    anims: S.anims.map(v), claim: S.claim, burst: S.burst, hearts: S.hearts, joinT0: S.joinT0,
+    site: S.site && myRoom() < 0 && !S.photo ? viewSquare(is.w, S.site[0], S.site[1]) : null,
+    names: !S.photo || photoNames.checked,
     foot: ((a: XY, b: XY): XY => [a[0] - b[0], a[1] - b[1]])(toView(g.w, [0, 1]), toView(g.w, [0, 0])), // beds run along the island's +y
     siteIn: reduced ? Math.min(1, (now - S.siteT0) / 150) : 1 - (1 - Math.min(1, (now - S.siteT0) / 150)) ** 4, // its fade in
-    todo: S.todo && myRoom() < 0 ? { at: viewSquare(is.w, S.todo.at[0], S.todo.at[1]), work: S.todo.work.map((p) => toView(is.w, p, turns())) } : null,
+    todo: S.todo && myRoom() < 0 && !S.photo ? { at: viewSquare(is.w, S.todo.at[0], S.todo.at[1]), work: S.todo.work.map((p) => toView(is.w, p, turns())) } : null,
     gift: S.gift,
     freed: S.freed && myRoom() < 0 ? { ...viewSquare(is.w, S.freed.x, S.freed.y), t0: S.freed.t0 } : null,
     pets: new Map(is.plots.filter((p) => p.pet && p.owner).map((p) => [p.owner!.fp, p.pet!])),
     part: partNow(),
+    season: seasonOf(new Date()),
+    day: dayOf(Date.now()),
     weather: S.weather,
+    rainbow: S.rainbow,
   });
 }
 

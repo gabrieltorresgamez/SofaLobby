@@ -151,5 +151,18 @@ setInterval(() => {
 setInterval(() => lobby.tick(), 1000).unref();
 
 server.listen(PORT, () => lobby.log(`server started on port ${PORT}`));
-process.on('SIGTERM', () => process.exit(0));
-process.on('SIGINT', () => process.exit(0));
+// a restart (docker stop, a redeploy) first hands each host a fresh autosave, so nothing built is lost; it waits for
+// the sockets to close, at most 3 seconds, and a second signal stops it at once
+let stopping = false;
+const stop = () => {
+  if (stopping) process.exit(0);
+  stopping = true;
+  lobby.shutdown();
+  server.close();
+  const done = () => !wss.clients.size && process.exit(0);
+  setInterval(done, 50);
+  setTimeout(() => process.exit(0), 3000);
+  done();
+};
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);

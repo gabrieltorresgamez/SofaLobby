@@ -5,9 +5,9 @@
 
 import { AIR, block, COLOURS, item, LIMITS, PET_COLOURS, SKIN_TONES, WATER as WATER_THING, WISHES } from '../shared/content.ts';
 import {
-  at, findPath, floors, ground, height, isWater, laid, plotAt, roomAbove, run, shallow, stepKind, walkable, wallLine, type Island, type Pet, type Plot, type Tile,
+  at, findPath, floors, ground, grown, height, isWater, laid, plotAt, roomAbove, run, shallow, stepKind, walkable, wallLine, type Island, type Pet, type Plot, type Tile,
 } from '../shared/island.ts';
-import { INK, NIGHT_SIDES, PANEL, shade, sideTint, sunOf, tint, tintOf, type Part, type Sun, type Tint } from '../shared/palette.ts';
+import { AUTUMN, BLOSSOM, INK, NIGHT_SIDES, PANEL, shade, sideTint, sunOf, tint, tintOf, type Part, type Season, type Sun, type Tint } from '../shared/palette.ts';
 import type { PlayerView } from '../shared/protocol.ts';
 
 export type XY = [number, number];
@@ -34,6 +34,14 @@ const STEP_MS = 120;
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 // ponytail: quintic ease-out stands in for cubic-bezier(0.23, 1, 0.32, 1); solve the bezier if the curve must match exactly
+/** Where a tile of the turned view lies on the island itself. */
+const onIsland = (w: number, rot: number, [x, y]: XY): XY => {
+  for (let i = 0; i < (4 - rot) % 4; i++) [x, y] = [w - 1 - y, x];
+  return [x, y];
+};
+/** Where blossom can sit on a tree: round the step of the lower crown, outside the top one, and on the top. */
+const RING = [[-0.27, -0.27], [0, -0.27], [0.27, -0.27], [0.27, 0], [0.27, 0.27], [0, 0.27], [-0.27, 0.27], [-0.27, 0]];
+const CROWN = [[-0.1, -0.08], [0.09, 0.02], [-0.03, 0.11]];
 const easeOut = (t: number) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 5;
 const clamp01 = (t: number) => Math.min(1, Math.max(0, t));
 const hash = (x: number, y: number) => (((x * 73856093) ^ (y * 19349663)) >>> 0) % 997;
@@ -114,7 +122,11 @@ export interface Scene {
   joinT0: number;
   pets: Map<string, Pet>; // owners' fingerprints, and their pets
   part?: Part; // the part of the day: terrain and buildings tinted for it; from dusk, windows, lanterns and fires lit
+  season?: Season; // trees blossom in spring and turn in autumn
+  day?: number; // today, in whole days since 1970 (UTC): how far planted trees have grown
   weather?: string | null; // clouds, fog and storms dim the land; rain and snow fall over it
+  rainbow?: boolean; // rain has just cleared: a rainbow, in the golden hour
+  names?: boolean; // false: no names and no speech bubbles, for a photo
   rot?: number; // quarter turns of the view: the grid comes already turned, but arrows point the island's way
 }
 
@@ -131,8 +143,11 @@ const SHAPE_SHADOWS: Record<string, [number, number, number][]> = {
   parasol: [[0.03, 0, 1.2], [0.5, 1.2, 1.44]],
   lantern: [[0.08, 0, 1.3]],
 };
-/** What on a tile casts a shadow, as upright boxes [half the width, from level, to level]: each run of blocks and its thing. */
-function casters(t: Tile): [number, number, number][] {
+/**
+ * What on a tile casts a shadow, as upright boxes [half the width, from level, to level]: each run of blocks and its thing,
+ * a young tree as tall as it has grown by `day`.
+ */
+function casters(t: Tile, day: number): [number, number, number][] {
   if (isWater(t) || isBridge(t)) return [];
   const out: [number, number, number][] = [];
   const inlay = laid(t) ? run(t) - 1 : -1; // a laid path is only the ground's top face
@@ -144,7 +159,8 @@ function casters(t: Tile): [number, number, number][] {
   const def = t.i ? item(t.i) : undefined;
   // what is walked over or through casts none, and neither does a fire
   if (def && !def.walk && !def.inWall && def.shape !== 'campfire') {
-    for (const [w, a, b] of SHAPE_SHADOWS[def.shape] ?? [[0.35, 0, def.height ?? 0]]) if (b > 0.4) out.push([w, height(t) + a, height(t) + b]);
+    const g = grown(t, day);
+    for (const [w, a, b] of SHAPE_SHADOWS[def.shape] ?? [[0.35, 0, def.height ?? 0]]) if (b * g > 0.4) out.push([w * g, height(t) + a * g, height(t) + b * g]);
   }
   return out;
 }
@@ -357,6 +373,9 @@ export function besideTile(is: Island, x: number, y: number): XY {
   return [x, y];
 }
 
+/** A terrain picture being drawn behind the one on show: where it is centred, and the step and time it is drawn for. */
+type Job = { it: Generator<void>; cam: { x: number; y: number; tw: number }; key: string; now: number };
+
 export class Renderer {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
@@ -365,7 +384,10 @@ export class Renderer {
   // the next terrain picture, drawn behind the one on show a few milliseconds a frame, then swapped in (see draw)
   back = document.createElement('canvas');
   bctx: CanvasRenderingContext2D;
-  job: { it: Generator<void>; cam: { x: number; y: number; tw: number }; key: string } | null = null;
+  job: Job | null = null;
+  cacheNow = 0; // the time the picture on show was drawn for: a strip added to it is drawn for the same time
+  strip = document.createElement('canvas'); // a strip uncovered by a move is drawn here on its own, then put on the picture
+  sctx: CanvasRenderingContext2D;
   tw = 56;
   dpr = 1;
   W = 0;
@@ -381,6 +403,11 @@ export class Renderer {
   tintNow: Tint | null = null; // the time of day's tint (with the weather's touch), or none by plain day
   light = ''; // the part of the day and the weather the picture was drawn for
   snow = false; // it is snowing where the island is: snow lies on it
+  season: Season = 'summer'; // the trees' season, by the player's own clock
+  day = Infinity; // today, for planted trees: by default every tree is grown
+  bowIn: Tween = { from: 0, to: 0, t0: 0, dur: 1 }; // the rainbow, fading in and out
+  bowSide = 0; // the side of the screen it stands on, kept while it fades out after the sun has set
+  flySpots: XY[] | null = null; // where fireflies hang, on the grid on view: found again with each whole terrain picture
   sun: Sun | null = null; // sunlight: sides lit warm and turned away cool, and shadows on the ground
   sunV: XY = [0, 0]; // the way to the sun on the grid, turned as the view is
   // what casts shadows on each tile, how high each tile's tallest caster reaches, and each top face's shadows once worked
@@ -399,6 +426,7 @@ export class Renderer {
     this.ctx = canvas.getContext('2d')!;
     this.cctx = this.cache.getContext('2d')!;
     this.bctx = this.back.getContext('2d')!;
+    this.sctx = this.strip.getContext('2d')!;
   }
 
   get th() { return this.tw / 2; }
@@ -494,9 +522,11 @@ export class Renderer {
     const part = sc.inside ? 'day' : sc.part ?? 'day', weather = sc.inside ? null : sc.weather ?? null;
     const sun = sc.inside ? null : sunOf(part, weather), [fx, fy] = this.foot;
     const sunV: XY = sun ? [sun.to[0] * fy + sun.to[1] * fx, sun.to[1] * fy - sun.to[0] * fx] : [0, 0]; // the island's +x is (fy, -fx) here
-    const snow = weather === 'snow', light = `${part} ${weather} ${sunV}`;
+    const snow = weather === 'snow', season = sc.season ?? 'summer', day = sc.day ?? Infinity, light = `${part} ${weather} ${sunV} ${season} ${day}`;
     if (light !== this.light || snow !== this.snow) {
       this.light = light;
+      this.season = season;
+      this.day = day; // a new day: planted trees grow
       this.sun = sun;
       this.sunV = sunV;
       this.night = part === 'dusk' || part === 'night';
@@ -511,14 +541,21 @@ export class Renderer {
     const dxs = (this.cam.x - this.cam.y - (this.cacheCam.x - this.cacheCam.y)) * this.tw / 2;
     const dys = (this.cam.x + this.cam.y - (this.cacheCam.x + this.cacheCam.y)) * this.tw / 4;
     const far = (k: number) => Math.abs(dxs) > this.M * k || Math.abs(dys) > this.M * k;
-    if (this.dirty || anyRipple || this.cacheCam.tw !== this.tw || Number.isNaN(dxs) || far(0.95)) {
-      // a tile changed, the zoom changed, or the view is about to run off the picture: drawn again at once
+    const sync = this.dirty || anyRipple || this.cacheCam.tw !== this.tw || Number.isNaN(dxs);
+    const moved = !sync && far(0.95) ? this.moved(sc) : null;
+    if (sync || (far(0.95) && !moved)) {
+      // a tile changed or the zoom changed, or the view jumped right off the picture: drawn again at once
       this.stepKey = key;
       this.drawTerrain(sc);
+    } else if (moved) {
+      // the view is about to run off the picture: moved over at once, which draws only the strip it uncovers
+      while (!moved.it.next().done) continue;
+      this.show(moved);
     } else {
-      // the waves and trees step, or the view moved on: the next picture is drawn behind this one, 4 ms a frame, so that
-      // drawing it all at once (50 ms on a medium island, more on a huge one) never holds up a frame
-      if (!this.job && (key !== this.stepKey || far(0.4))) this.job = { it: this.paint(sc, this.bctx, this.cam), cam: { ...this.cam, tw: this.tw }, key };
+      // the waves and trees step: the next picture is drawn behind this one, 4 ms a frame, so that drawing it all at once
+      // (50 ms on a medium island, more on a huge one) never holds up a frame. A pan only moves the picture over and
+      // draws the strip it uncovers, the same way
+      if (!this.job) this.job = key !== this.stepKey ? { it: this.paint(sc, this.bctx, this.cam), cam: { ...this.cam, tw: this.tw }, key, now: sc.now } : far(0.4) ? this.moved(sc) : null;
       if (this.job) this.pump(4);
     }
     const ox = (this.cam.x - this.cam.y - (this.cacheCam.x - this.cacheCam.y)) * this.tw / 2;
@@ -547,7 +584,9 @@ export class Renderer {
   drawTerrain(sc: Scene) {
     this.job = null;
     this.cacheCam = { x: this.cam.x, y: this.cam.y, tw: this.tw };
+    this.cacheNow = sc.now;
     this.dirty = false;
+    this.flySpots = null; // a tile changed, or the view turned
     const it = this.paint(sc, this.cctx, this.cam);
     while (!it.next().done) continue;
   }
@@ -558,31 +597,73 @@ export class Renderer {
     const t0 = performance.now();
     while (performance.now() - t0 < ms) {
       if (!job.it.next().done) continue;
-      [this.cache, this.back, this.cctx, this.bctx] = [this.back, this.cache, this.bctx, this.cctx];
-      this.cacheCam = job.cam;
-      this.stepKey = job.key;
-      this.job = null;
+      this.show(job);
       return;
     }
   }
 
+  /** Puts a finished picture on show, behind which the next one is drawn. */
+  show(job: Job) {
+    [this.cache, this.back, this.cctx, this.bctx] = [this.back, this.cache, this.bctx, this.cctx];
+    this.cacheCam = job.cam;
+    this.stepKey = job.key;
+    this.cacheNow = job.now;
+    this.job = null;
+  }
+
+  /**
+   * The next picture, made by moving the one on show to where the view is: copied over by whole device pixels, so
+   * nothing blurs, with only the strips it uncovers drawn, each as the whole picture would be there and for the time
+   * this one was drawn for, so the waves and trees match across the seam. Null when the view moved so far that
+   * drawing the whole picture costs no more.
+   */
+  moved(sc: Scene): Job | null {
+    const { dpr, tw } = this, from = this.cacheCam, c = this.bctx;
+    const Wd = c.canvas.width, Hd = c.canvas.height;
+    const sx = Math.round((this.cam.x - this.cam.y - (from.x - from.y)) * tw / 2 * dpr);
+    const sy = Math.round((this.cam.x + this.cam.y - (from.x + from.y)) * tw / 4 * dpr);
+    if (Math.abs(sx) * 2 > Wd || Math.abs(sy) * 2 > Hd) return null;
+    const a = sx / dpr / (tw / 2), b = sy / dpr / (tw / 4); // the move along x - y and x + y
+    const cam = { x: from.x + (a + b) / 2, y: from.y + (b - a) / 2 };
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, Wd, Hd);
+    c.drawImage(this.cache, -sx, -sy);
+    // the strips it uncovers, in device pixels: one down a side, full height, and one along the top or bottom
+    const strips: [number, number, number, number][] = [];
+    if (sx) strips.push([sx > 0 ? Wd - sx : 0, 0, Math.abs(sx), Hd]);
+    if (sy) strips.push([Math.max(0, -sx), sy > 0 ? Hd - sy : 0, Wd - Math.abs(sx), Math.abs(sy)]);
+    const at = { ...sc, now: this.cacheNow };
+    const self = this;
+    function* it() {
+      for (const [x, y, w, h] of strips) {
+        // drawn on a canvas of its own, whose edges cut it as the picture's would: no clip to undo if the job is dropped
+        const s = self.strip;
+        if (s.width < w || s.height < h) [s.width, s.height] = [Math.max(s.width, w), Math.max(s.height, h)];
+        yield* self.paint(at, self.sctx, cam, [x / dpr, y / dpr, w / dpr, h / dpr]);
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.drawImage(s, 0, 0, w, h, x, y, w, h);
+      }
+    }
+    return { it: it(), cam: { ...cam, tw }, key: this.stepKey, now: this.cacheNow };
+  }
+
   /**
    * Draws the terrain picture into c, centred on cam, a diagonal row of tiles at a time: it stops after each, so it can be
-   * drawn in slices over several frames. The scene it was started with is the one it draws.
+   * drawn in slices over several frames. The scene it was started with is the one it draws. With part, only that
+   * rectangle of the picture (x, y, width and height, css pixels), drawn into c's corner.
    */
-  *paint(sc: Scene, c: CanvasRenderingContext2D, cam: { x: number; y: number }): Generator<void> {
+  *paint(sc: Scene, c: CanvasRenderingContext2D, cam: { x: number; y: number }, part?: [number, number, number, number]): Generator<void> {
     const { dpr } = this;
     const is = sc.island;
-    this.terrainDraws++;
+    if (!part) this.terrainDraws++;
+    const [x0, y0, Wc, Hc] = part ?? [0, 0, this.W + 2 * this.M, this.H + 2 * this.M];
     // other drawing moves the projection between slices: each slice puts this picture's back
-    const view = { ox: this.W / 2 + this.M, oy: this.H / 2 + this.M, camX: cam.x, camY: cam.y };
+    const view = { ox: this.W / 2 + this.M - x0, oy: this.H / 2 + this.M - y0, camX: cam.x, camY: cam.y };
     const use = () => Object.assign(this, view);
     use();
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.clearRect(0, 0, c.canvas.width, c.canvas.height);
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const Wc = this.W + 2 * this.M;
-    const Hc = this.H + 2 * this.M;
     // the sea under it all, so the picture has no see-through gaps: a shadow multiplied on the soft edge between two
     // water faces would let its own light colour through there
     if (!sc.inside) {
@@ -666,6 +747,63 @@ export class Renderer {
     }
     if (snow) c.fill();
     else c.stroke();
+    c.restore();
+  }
+
+  /**
+   * After rain, in the golden hour: a faint rainbow over the side of the screen away from the sun, where the shadows
+   * point, behind everyone. It stands still and only fades, slowly in and quicker out, so it is the same with reduced motion.
+   */
+  bow(c: CanvasRenderingContext2D, sc: Scene) {
+    const on = !!sc.rainbow && sc.part === 'golden';
+    retarget(this.bowIn, on ? 1 : 0, sc.now, on ? 3000 : 1000);
+    const k = tween(this.bowIn, sc.now);
+    if (on) this.bowSide = Math.sign(this.sunV[1] - this.sunV[0]); // the grid's way from the sun, across the screen
+    if (sc.inside || k < 0.01) return;
+    const w = Math.max(4, this.H / 90), r = this.H * 0.95, side = this.bowSide;
+    c.save();
+    c.globalAlpha = 0.3 * k;
+    c.lineWidth = w + 0.5; // a little overlap, so no gap shows between the bands
+    ['#ee7b6a', '#f2ae45', '#fac775', '#8fcf5a', '#4a9fd8', '#8f88e6'].forEach((colour, i) => {
+      c.strokeStyle = colour;
+      c.beginPath();
+      c.arc(this.W / 2 + side * this.W * 0.3, this.H * 1.15, r - i * w, Math.PI, 2 * Math.PI);
+      c.stroke();
+    });
+    c.restore();
+  }
+
+  /**
+   * Fireflies from dusk, by reeds: over a third of the water within two tiles of one. Reeds grow by ponds and rivers, and
+   * where a player plants them. They drift and blink; with reduced motion they hang still and lit. None in rain.
+   */
+  flies(c: CanvasRenderingContext2D, sc: Scene) {
+    if (sc.inside || (sc.part !== 'dusk' && sc.part !== 'night') || ['rain', 'snow', 'storm'].includes(sc.weather ?? '')) return;
+    const is = sc.island;
+    this.flySpots ??= is.tiles.flatMap((t, i): XY[] => {
+      const x = i % is.w, y = (i / is.w) | 0;
+      if (!isWater(t) || hash(...onIsland(is.w, sc.rot ?? 0, [x, y])) % 3) return [];
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (at(is, x + dx, y + dy)?.i === 'reeds') return [[x, y]];
+      return [];
+    });
+    const r = Math.max(1.5, this.tw / 16);
+    c.save();
+    c.fillStyle = '#fac775';
+    for (const [x, y] of this.flySpots) {
+      const k = hash(...onIsland(is.w, sc.rot ?? 0, [y, x])), t = sc.reduced ? 0 : sc.now / (1600 + k);
+      // a flash of a second or two, then dark for longer, each at its own pace
+      const glow = sc.reduced ? 1 : Math.max(0, Math.sin(sc.now / (600 + k / 2) + k)) ** 3;
+      if (glow < 0.05) continue;
+      const [sx, sy] = this.P(x + ((k % 7) - 3) / 9 + Math.sin(t) * 0.3, y + ((k % 5) - 2) / 7 + Math.cos(t * 0.7) * 0.3, Z_SURFACE + 0.5 + (k % 4) / 6 + Math.sin(t * 1.3) * 0.15);
+      c.globalAlpha = glow * 0.35;
+      c.beginPath();
+      c.arc(sx, sy, r * 3, 0, Math.PI * 2);
+      c.fill();
+      c.globalAlpha = glow;
+      c.beginPath();
+      c.arc(sx, sy, r, 0, Math.PI * 2);
+      c.fill();
+    }
     c.restore();
   }
 
@@ -798,7 +936,7 @@ export class Renderer {
     const old = this.shadows;
     if (old && !this.recheck && old.tops.length === is.tiles.length) return old;
     this.recheck = false;
-    const casts = is.tiles.map(casters), tops = Float32Array.from(casts, (cs) => Math.max(0, ...cs.map((k) => k[2])));
+    const casts = is.tiles.map((t) => casters(t, this.day)), tops = Float32Array.from(casts, (cs) => Math.max(0, ...cs.map((k) => k[2])));
     const sh = { casts, tops, maxTop: Math.max(0, ...tops), memo: new Map<number, XY[][]>(), light: this.light };
     if (old && old.light === this.light && old.tops.length === tops.length) {
       const w = is.w, r = Math.ceil(Math.max(old.maxTop, sh.maxTop) * (this.sun?.len ?? 0)) + 2, near = new Uint8Array(tops.length);
@@ -1077,11 +1215,24 @@ export class Renderer {
       case 'tree': {
         const f = sc.reduced || this.tw < 24 ? 0 : (Math.floor(sc.now / TICK) + hash(x, y)) % 4;
         const lean = [0, 1, 0, -1][f];
-        b(0, 0, 0, 0.18, 0.18, 0.7, '#d49a5c');
+        // the season, chosen by the tree's place on the island, so turning the view does not swap the colours round
+        const h = hash(...onIsland(is.w, sc.rot ?? 0, [x, y]));
+        const t = at(is, x, y), g = t && t.i === name ? grown(t, this.day) : 1; // a planted tree, as far as it has grown
+        // spring, on grown trees: a cherry in full pink bloom, blossom on the leaves, or still plain green
+        const bloom = name === 'tree' && this.season === 'spring' && g === 1 ? (['cherry', 'blossom', 'blossom', null] as const)[h % 4] : null;
+        const leaves = bloom === 'cherry' ? BLOSSOM[0] : name === 'tree' && this.season === 'autumn' ? AUTUMN[h % AUTUMN.length] : def.colour;
+        // about half the spots on a step of the crown, different on every tree: white on a cherry, pink and white on leaves
+        const flowers = (spots: number[][], z: number) => spots.forEach(([dx, dy], i) => {
+          const r = mix(h * 31 + i + z * 100);
+          if (bloom && r >= 0.45) b(dx + (r - 0.72) / 10, dy, z, 0.14, 0.14, 0.04, bloom === 'cherry' || r > 0.8 ? BLOSSOM[1] : BLOSSOM[0], false);
+        });
+        b(0, 0, 0, 0.18 * g, 0.18 * g, 0.7 * g, '#d49a5c');
         c.save();
-        c.translate(lean, 0);
-        b(0, 0, 0.6, 0.72, 0.72, 0.85, def.colour);
-        b(0, 0, 1.45, 0.42, 0.42, 0.4, def.colour);
+        c.translate(lean * g, 0);
+        b(0, 0, 0.6 * g, 0.72 * g, 0.72 * g, 0.85 * g, leaves);
+        flowers(RING, 1.45); // before the top step, which stands in front of those at the back
+        b(0, 0, 1.45 * g, 0.42 * g, 0.42 * g, 0.4 * g, leaves);
+        flowers(CROWN, 1.85);
         c.restore();
         break;
       }
@@ -1371,6 +1522,7 @@ export class Renderer {
     const is = sc.island;
     const now = sc.now;
 
+    this.bow(c, sc);
     if (sc.ring) this.ringAt(c, is, sc.ring.x, sc.ring.y, sc.ring.bad, sc.ring.z, sc.ring.air);
     if (sc.crossed && sc.crossed.until > now) this.ringAt(c, is, sc.crossed.x, sc.crossed.y, true, sc.crossed.z);
     if (sc.freed) {
@@ -1537,9 +1689,10 @@ export class Renderer {
     // after a fall: over whatever stands in front, like the names
     for (const p of sc.players) if (p.land && now >= p.land.t0) this.landed(c, p, now - p.land.t0, sc.reduced);
 
+    this.flies(c, sc);
     this.fall(c, sc);
     this.effects(c, sc);
-    this.labels(c, sc);
+    if (sc.names !== false) this.labels(c, sc);
   }
 
   /** A ring on a tile at height z (its ground by default). `air`: a whole box, where a block would go in the air. */

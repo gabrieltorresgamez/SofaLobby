@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCKS, COLOURS, ITEMS, SKIN_TONES } from '../../shared/content.ts';
-import { CHECKS, clockPart, contrast, dayPart, GROUNDS, INK, MIN_CHECKS, night, NIGHT_SIDES, PARTS, shade, sideTint, sunOf, tint, tintOf, WEATHERS } from '../../shared/palette.ts';
+import { AUTUMN, BLOSSOM, CHECKS, clockPart, contrast, dayPart, GROUNDS, INK, MIN_CHECKS, night, NIGHT_SIDES, PARTS, seasonOf, shade, sideTint, sunOf, tint, tintOf, WEATHERS } from '../../shared/palette.ts';
 
 describe('palette', () => {
   it.each(CHECKS)('%s (%s) is at its listed contrast %s:1', (_what, hex, listed, against = INK) => {
@@ -30,7 +30,7 @@ describe('palette', () => {
     let low = Infinity;
     for (const part of PARTS) for (const w of WEATHERS) {
       const t = tintOf(part, w);
-      for (const b of [...BLOCKS.map((x) => x.colour), '#4a9fd8', '#b9e58c', '#f4f6fb']) {
+      for (const b of [...BLOCKS.map((x) => x.colour), '#4a9fd8', '#b9e58c', '#f4f6fb', ...AUTUMN, ...BLOSSOM]) {
         const top = contrast(tint(b, t), INK);
         low = Math.min(low, top);
         expect(top, `${b} at ${part} in ${w}`).toBeGreaterThanOrEqual(3);
@@ -45,7 +45,7 @@ describe('palette', () => {
     for (const part of PARTS) for (const w of WEATHERS) {
       const sun = sunOf(part, w);
       if (!sun) continue;
-      for (const b of [...BLOCKS.map((x) => x.colour), '#4a9fd8', '#b9e58c', '#f4f6fb']) {
+      for (const b of [...BLOCKS.map((x) => x.colour), '#4a9fd8', '#b9e58c', '#f4f6fb', ...AUTUMN, ...BLOSSOM]) {
         const top = tint(b, tintOf(part, w));
         // lowest: the water in a golden-hour shadow, 2.56
         expect(contrast(tint(top, sun.shadow), INK), `${b} in a shadow at ${part}`).toBeGreaterThanOrEqual(part === 'golden' ? 2.45 : 3);
@@ -66,9 +66,15 @@ describe('palette', () => {
     expect(dayPart(12 * H, [])).toBe('night'); // no sun times: night
   });
 
+  it('turns the seasons by the clock, from the first of March, June, September and December', () => {
+    const at = (m: number) => seasonOf(new Date(2026, m, 1, 12));
+    expect(Array.from({ length: 12 }, (_, m) => at(m))).toEqual(['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter']);
+    expect(seasonOf(new Date(2026, 1, 28, 23, 59))).toBe('winter');
+  });
+
   it('uses only listed colours for content', () => {
     const listed = new Set(CHECKS.map((c) => c[1]));
-    for (const c of [...BLOCKS.map((b) => b.colour), ...ITEMS.map((i) => i.colour), ...COLOURS.map((c) => c.hex), ...SKIN_TONES]) {
+    for (const c of [...BLOCKS.map((b) => b.colour), ...ITEMS.map((i) => i.colour), ...COLOURS.map((c) => c.hex), ...SKIN_TONES, ...AUTUMN, ...BLOSSOM]) {
       expect(listed.has(c), c).toBe(true);
     }
   });

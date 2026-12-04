@@ -6,6 +6,19 @@ import { AIR, block, item, LIMITS, SIZES, WATER, type Size } from './content.ts'
 export interface Tile {
   b: string[]; // block names, bottom first; empty means water. AIR marks a gap under an overhang, never at either end
   i?: string; // item on top
+  p?: number; // a tree a player planted: the day it was planted, in whole days since 1970 (UTC), so it grows
+}
+
+/** The day, in whole days since 1970 (UTC), for planting and growing. */
+export const dayOf = (ms: number) => Math.floor(ms / 86_400_000);
+/**
+ * How tall a tree stands, as a share of a grown one: a sapling on the day it is planted, young the next two days, and
+ * grown from the third. A tree nobody planted is grown, and so is everything else.
+ */
+export function grown(t: Tile, day: number): number {
+  if (t.i !== 'tree' || t.p === undefined) return 1;
+  const age = day - t.p;
+  return age >= 3 ? 1 : age >= 1 ? 0.7 : 0.45;
 }
 
 export type DoorMode = 'open' | 'bell' | 'locked';
@@ -301,13 +314,16 @@ export function removeDeny(is: Island, x: number, y: number, z?: number): Deny |
 
 /**
  * Applies a place that placeDeny allowed, at level z (by default on top). `stack` puts a block there even where it would
- * paint the ground (an undone remove). Gaps under a block in the air fill with AIR.
+ * paint the ground (an undone remove). Gaps under a block in the air fill with AIR. A tree is planted on `day`, if given.
  */
-export function place(is: Island, x: number, y: number, thing: string, z?: number, stack = false) {
+export function place(is: Island, x: number, y: number, thing: string, z?: number, stack = false, day?: number) {
   const t = at(is, x, y)!;
   if (thing === WATER) t.b = [];
-  else if (!block(thing)) t.i = thing;
-  else {
+  else if (!block(thing)) {
+    t.i = thing;
+    if (thing === 'tree' && day !== undefined) t.p = day;
+    else delete t.p;
+  } else {
     const lvl = z ?? t.b.length;
     if (!stack && swaps(t, thing, lvl)) t.b[lvl - 1] = thing;
     else {
@@ -323,6 +339,7 @@ export function remove(is: Island, x: number, y: number, z?: number): string {
   if (z === undefined && t.i) {
     const name = t.i;
     delete t.i;
+    delete t.p;
     return name;
   }
   const k = z ?? t.b.length - 1;

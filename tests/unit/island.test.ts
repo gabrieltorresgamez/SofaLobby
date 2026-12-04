@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BLOCKS, ITEMS, LIMITS, SIZES } from '../../shared/content.ts';
 import {
-  at, boardAt, canBuildAt, canStep, EXIT, findPath, floors, generate, gridOf, headroom, height, inTheWay, isShared, isWater, laid, newRoom, place,
+  at, boardAt, canBuildAt, canStep, dayOf, EXIT, findPath, grown, floors, generate, gridOf, headroom, height, inTheWay, isShared, isWater, laid, newRoom, place,
   placeDeny, remove, plotAt, removeDeny, shallow, siteDeny, siteNear, siteWork, standsAt, stepKind, walkable, wallLine, type Island,
 } from '../../shared/island.ts';
 
@@ -53,6 +53,22 @@ describe('generation', () => {
     expect(BLOCKS.filter((b) => !b.unlock).map((b) => b.name)).toEqual(['grass', 'sand', 'stone', 'path', 'wood', 'roof', 'window', 'bridge', 'wall', 'floor']);
     expect(BLOCKS.filter((b) => b.unlock).map((b) => b.name)).toEqual(['hedge', 'brick', 'carpet', 'marble', 'speaker']);
     expect(new Set(ITEMS.filter((i) => !i.fixed && !i.rare).map((i) => i.group ?? i.name)).size).toBe(17); // game parts count as one
+  });
+});
+
+describe('growing', () => {
+  it('grows a planted tree from a sapling to grown over three days; a wild tree, and anything else, is grown', () => {
+    const is = flat(), day = dayOf(Date.UTC(2026, 11, 4, 23, 59));
+    expect(dayOf(Date.UTC(2026, 11, 5))).toBe(day + 1); // a day turns at midnight UTC
+    place(is, 3, 3, 'tree', undefined, false, day);
+    const t = at(is, 3, 3)!;
+    expect(t).toEqual({ b: ['grass'], i: 'tree', p: day });
+    expect([-1, 0, 1, 2, 3, 30].map((k) => grown(t, day + k))).toEqual([0.45, 0.45, 0.7, 0.7, 1, 1]);
+    expect(grown({ b: ['grass'], i: 'tree' }, day)).toBe(1);
+    place(is, 4, 3, 'bench', undefined, false, day);
+    expect(at(is, 4, 3)!.p).toBeUndefined(); // only trees grow
+    expect(remove(is, 3, 3)).toBe('tree');
+    expect(at(is, 3, 3)).toEqual({ b: ['grass'] });
   });
 });
 

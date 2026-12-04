@@ -9,7 +9,8 @@
 //     "size": "small" | "medium" | "large",
 //     "tiles": ["grass", "", "grass,stone*3|tree", ...], row by row; blocks bottom first by name, a run of the
 //                                                         same block as name*count, "|" then the item; "" is water;
-//                                                         "air" is a gap under an overhang, never first or last
+//                                                         "air" is a gap under an overhang, never first or last;
+//                                                         a planted tree "|tree@20426": the day it was planted
 //     "plots": [{ "x", "y", "owner": {"fp", "name", "motto"}?, "friends": ["<fp>"], "pet": null | {"kind", "colour"},
 //                 "room": { "tiles": [8 × 8 tiles as above, never water], "door": "open" | "bell" | "locked" } } × 6],
 //     "progress": { "<request id>": count },
@@ -22,13 +23,14 @@
 // Older versions still load: UPGRADES lifts a file one version at a time, then it is checked as the current one.
 // Version 1 (before rooms) gets an empty room with a doorbell on each plot. Version 2 had a yes-or-no pet (now an
 // orange dog) and no bags. Version 3 wrote every block out, at most 6 to a tile; version 4 packs runs as name*count.
-// Version 5 adds air: a gap in a column, under an overhang.
+// Version 5 adds air: a gap in a column, under an overhang. Version 6 adds the day a player planted a tree, so it grows.
 // It holds names, mottos, plots and key fingerprints. It never holds chat.
 
 import { AIR, BAG_MAX, block, item, LIMITS, MAX_HOMES, PET_COLOURS, PETS, REQUESTS, SIZES, type Size } from './content.ts';
 import { EXIT, newRoom, type DoorMode, type Island, type Plot, type Tile } from './island.ts';
+import { clean } from './protocol.ts';
 
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 export interface SaveFile {
   game: 'sofa-lobby';
@@ -45,7 +47,7 @@ function enc(t: Tile) {
     runs.push(n > 1 ? `${t.b[i]}*${n}` : t.b[i]);
     i += n;
   }
-  return runs.join(',') + (t.i ? '|' + t.i : '');
+  return runs.join(',') + (t.i ? '|' + t.i : '') + (t.i === 'tree' && t.p !== undefined ? '@' + t.p : '');
 }
 
 /**
@@ -66,6 +68,7 @@ const UPGRADES: Record<number, (island: Record<string, unknown>) => void> = {
   },
   3: () => {}, // version 4 only packs runs, and reads unpacked tiles as they are
   4: () => {}, // version 5 only allows air in a column
+  5: () => {}, // version 6 only adds planting days: trees from before are grown
 };
 
 /** Files from before stacks stopped at LIMITS.stack hold up to this many blocks in a tile. */
@@ -91,8 +94,13 @@ function dec(raw: unknown): Tile | string {
   while (b[b.length - 1] === AIR) b.pop();
   const t: Tile = { b };
   if (it !== undefined) {
-    if (!item(it) || !b.length) return 'unknown item in a tile';
-    t.i = it;
+    const [name, planted, more] = it.split('@');
+    if (!item(name) || !b.length) return 'unknown item in a tile';
+    t.i = name;
+    if (planted !== undefined) {
+      if (name !== 'tree' || more !== undefined || !/^\d{1,6}$/.test(planted)) return 'planting day';
+      t.p = Number(planted);
+    }
   }
   return t;
 }
@@ -137,7 +145,9 @@ export function fromSave(data: unknown): Island | string {
   }
   for (let v = d.version; v < SAVE_VERSION; v++) UPGRADES[v](s as unknown as Record<string, unknown>);
   if (typeof s.id !== 'string' || !/^[0-9a-f]{32}$/.test(s.id)) return bad('island id');
-  if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > LIMITS.islandName) return bad('island name');
+  // names and mottos are cleaned as typed ones are: a file brings in nothing a player could not type
+  const name = typeof s.name === 'string' ? clean(s.name) : '';
+  if (!name || name.length > LIMITS.islandName) return bad('island name');
   if (typeof s.size !== 'string' || !Object.hasOwn(SIZES, s.size)) return bad('island size');
   const w = SIZES[s.size as Size].grid;
   if (!Array.isArray(s.tiles) || s.tiles.length !== w * w) return bad('tile count');
@@ -177,9 +187,10 @@ export function fromSave(data: unknown): Island | string {
     if (p.owner !== undefined) {
       const o = p.owner;
       if (!o || typeof o.fp !== 'string' || !FP.test(o.fp)) return bad('plot owner');
-      if (typeof o.name !== 'string' || !o.name.trim() || o.name.length > LIMITS.name) return bad('plot owner name');
-      if (typeof o.motto !== 'string' || o.motto.length > LIMITS.motto) return bad('plot owner motto');
-      plot.owner = { fp: o.fp, name: o.name, motto: o.motto };
+      const [who, motto] = [o.name, o.motto].map((v) => (typeof v === 'string' ? clean(v) : null));
+      if (!who || who.length > LIMITS.name) return bad('plot owner name');
+      if (motto === null || motto.length > LIMITS.motto) return bad('plot owner motto');
+      plot.owner = { fp: o.fp, name: who, motto };
     }
     plots.push(plot);
   }
@@ -207,5 +218,5 @@ export function fromSave(data: unknown): Island | string {
     bags[fp] = clean;
   }
 
-  return { id: s.id, name: s.name.trim(), size: s.size as Size, w, tiles, plots, progress, unlocked: [...new Set(s.unlocked)], bags };
+  return { id: s.id, name, size: s.size as Size, w, tiles, plots, progress, unlocked: [...new Set(s.unlocked)], bags };
 }

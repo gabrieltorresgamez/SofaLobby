@@ -229,3 +229,90 @@ test('sits down on the ground with the Sit button, stands up to walk, and draws 
   expect(a.errors).toEqual([]);
   await a.close();
 });
+
+test('a pan moves the island picture and draws only the strip it uncovers, the same as drawing it all anew', async ({ browser }) => {
+  const a = await player(browser, { name: 'Ana' });
+  await a.page.clock.setFixedTime(new Date('2026-12-04T18:30:00')); // the golden hour: shadows in the strips too
+  await createIsland(a.page, 'Pan Isle', 'medium');
+  await a.page.evaluate(() => {
+    const R = (window as any).__sofa.R, draw = R.draw.bind(R), moved = R.moved.bind(R);
+    (window as any).__pan = { moves: 0, sc: null };
+    R.draw = (sc: unknown) => { (window as any).__pan.sc = sc; draw(sc); };
+    R.moved = (sc: unknown) => { const j = moved(sc); if (j) (window as any).__pan.moves++; return j; };
+  });
+  const frames = () => a.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // pans of 64 to 152 pixels move it behind the scenes; a longer one, near the picture's edge, moves it at once
+  for (const [dx, dy] of [[3, -1], [4, 4], [-5, 2], [6, -3], [-2, -6]]) {
+    await a.page.evaluate(([dx, dy]) => { const S = (window as any).__sofa.S; S.pan = { x: S.pan.x + dx, y: S.pan.y + dy }; S.panFrom = null; }, [dx, dy]);
+    for (let i = 0; i < 2; i++) {
+      await frames();
+      await a.page.waitForFunction(() => !(window as any).__sofa.R.job);
+    }
+    // the picture on show against the same picture drawn whole, for the same place and time
+    const d = await a.page.evaluate(() => {
+      const R = (window as any).__sofa.R, W = R.cache.width, H = R.cache.height;
+      const t = document.createElement('canvas');
+      [t.width, t.height] = [W, H];
+      const it = R.paint({ ...(window as any).__pan.sc, now: R.cacheNow }, t.getContext('2d'), R.cacheCam);
+      while (!it.next().done) continue;
+      const shown = R.cctx.getImageData(0, 0, W, H).data, whole = t.getContext('2d')!.getImageData(0, 0, W, H).data;
+      let off = 0, max = 0;
+      for (let i = 0; i < shown.length; i++) {
+        const e = Math.abs(shown[i] - whole[i]);
+        if (e > 2) off++;
+        max = Math.max(max, e);
+      }
+      return { share: off / shown.length, max };
+    });
+    // only the antialiasing of a thin wave dash where it crosses a seam or the picture's edge may differ, a little
+    expect(d.max, `pan ${dx},${dy}`).toBeLessThanOrEqual(48);
+    expect(d.share, `pan ${dx},${dy}`).toBeLessThan(0.001);
+  }
+  // most pans were moves; one that comes as the waves step is drawn whole at its new place instead, which is right too
+  expect(await a.page.evaluate(() => (window as any).__pan.moves)).toBeGreaterThanOrEqual(3);
+  expect(a.errors).toEqual([]);
+  await a.close();
+});
+
+test('photo mode puts the buttons away, can leave out names and bubbles, and saves the island as a picture', async ({ browser }) => {
+  const a = await player(browser, { name: 'Ana' });
+  await createIsland(a.page, 'Photo Isle');
+  await a.page.evaluate(() => {
+    const R = (window as any).__sofa.R, labels = R.labels.bind(R);
+    (window as any).__labels = 0;
+    R.labels = (c: unknown, sc: unknown) => { (window as any).__labels++; labels(c, sc); };
+  });
+  const labelled = async () => {
+    const n = await a.page.evaluate(() => (window as any).__labels);
+    await a.page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+    return (await a.page.evaluate(() => (window as any).__labels)) > n;
+  };
+  await a.page.getByRole('button', { name: 'Menu' }).click();
+  await a.page.getByRole('button', { name: 'Take a photo' }).click();
+  await expect(a.page.getByRole('button', { name: 'Menu' })).toBeHidden();
+  await expect(a.page.getByRole('button', { name: 'Build', exact: true })).toBeHidden();
+  await expect(a.page.getByRole('button', { name: 'Save the picture' })).toBeFocused();
+  expect(await labelled()).toBe(true);
+  await a.page.keyboard.press('Enter'); // the chat is put away too
+  await expect(a.page.getByRole('textbox', { name: 'Chat message' })).toBeHidden();
+
+  await a.page.getByLabel('Names and bubbles').uncheck();
+  expect(await labelled()).toBe(false);
+  const download = a.page.waitForEvent('download');
+  await a.page.getByRole('button', { name: 'Save the picture' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('Photo Isle.png');
+  const png = await readFile((await file.path())!);
+  expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  const [w, h] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+  const size = await a.page.evaluate(() => { const c = document.getElementById('game') as HTMLCanvasElement; return [c.width, c.height]; });
+  expect([w, h]).toEqual(size); // the whole island view, at the screen's own sharpness
+
+  await a.page.keyboard.press('Escape');
+  await expect(a.page.getByRole('button', { name: 'Menu' })).toBeFocused();
+  await expect(a.page.locator('#photo-bar')).toBeHidden();
+  expect(await labelled()).toBe(true);
+  expect(a.errors).toEqual([]);
+  expect(a.foreign).toEqual([]);
+  await a.close();
+});

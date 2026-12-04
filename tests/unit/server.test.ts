@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { at, EXIT, findPath, generate, gridOf, ground, isShared, isWater, plotAt, shallow, siteWork, walkable, type Island } from '../../shared/island.ts';
+import { at, dayOf, EXIT, findPath, generate, gridOf, ground, isShared, isWater, plotAt, shallow, siteWork, walkable, type Island } from '../../shared/island.ts';
 import type { Char, ServerMsg } from '../../shared/protocol.ts';
 import { toSave } from '../../shared/save.ts';
 import { LIMITS, VILLAGERS, WISHES } from '../../shared/content.ts';
@@ -287,6 +287,26 @@ describe('walking, sitting and building', () => {
     expect(at(g.island, x, y)!.b).toEqual(['grass', 'wood']);
   });
 
+  it('plants a tree on the day, so it grows; a tree taken up and put back by undo keeps its age, a wild one stays grown', () => {
+    const w = world();
+    const h = w.host();
+    const g = w.game();
+    const day = dayOf(1_000_000);
+    const [x, y] = freeTile(g.island, (tx, ty) => !g.occupied(tx, ty));
+    h.send({ type: 'place', x, y, thing: 'tree' });
+    expect(h.last('tile')).toMatchObject({ tile: { i: 'tree', p: day } });
+    h.send({ type: 'remove', x, y });
+    expect(at(g.island, x, y)!.p).toBeUndefined();
+    w.advance(2 * 86_400_000);
+    h.send({ type: 'undo' });
+    expect(at(g.island, x, y)).toMatchObject({ i: 'tree', p: day }); // planted then, not now
+    const wild = g.island.tiles.findIndex((t, i) => t.i === 'tree' && t.p === undefined && !g.occupied(i % g.island.w, (i / g.island.w) | 0));
+    const [wx, wy] = [wild % g.island.w, (wild / g.island.w) | 0];
+    h.send({ type: 'remove', x: wx, y: wy });
+    h.send({ type: 'undo' });
+    expect(at(g.island, wx, wy)).toEqual({ b: g.island.tiles[wild].b, i: 'tree' }); // no planting day: still grown
+  });
+
   it('flips a switch for the player next to it, and opens and closes the gates near it on the same land', () => {
     const { h, g, j } = w0();
     const [x, y] = freeTile(g.island, (tx, ty) => !g.occupied(tx, ty) && [[1, 0], [2, 0], [3, 0], [-1, 0], [0, 1]].every(([dx, dy]) => {
@@ -517,6 +537,32 @@ describe('walking, sitting and building', () => {
     expect(weatherKind(81)).toBe('rain');
     expect(weatherKind(86)).toBe('snow');
     expect(weatherKind(96)).toBe('storm');
+  });
+
+  it('leaves a rainbow when rain clears to a clear sky, until the next reading', async () => {
+    let code = 61;
+    const getJson = async (url: string) => (url.includes('geocoding') ? { results: [{ name: 'Bern', country: 'Switzerland', latitude: 46.9, longitude: 7.4 }] } : { current: { weather_code: code } });
+    const w = world({}, getJson);
+    const h = w.host();
+    const j = w.join(h.last('welcome')!.code, 'b', 'Mika');
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    const reading = async (c: number) => {
+      code = c;
+      w.advance(15 * 60_000);
+      w.lobby.tick();
+      await settle();
+    };
+    h.send({ type: 'weather', city: 'Bern' });
+    await settle();
+    expect(j.last('weather')).toEqual({ type: 'weather', kind: 'rain' });
+    await reading(0);
+    expect(j.last('weather')).toEqual({ type: 'weather', kind: 'clear', rainbow: true });
+    expect(w.join(h.last('welcome')!.code, 'c', 'Cleo').last('welcome')).toMatchObject({ weather: 'clear', rainbow: true });
+    await reading(0);
+    expect(j.last('weather')).toEqual({ type: 'weather', kind: 'clear' }); // gone with the next reading
+    await reading(61);
+    await reading(3);
+    expect(j.last('weather')).toEqual({ type: 'weather', kind: 'clouds' }); // none behind clouds
   });
 
   it('turns land into water and back, and undoes both', () => {
@@ -1205,6 +1251,22 @@ describe('idle, autosave and saving', () => {
     w.lobby.tick();
     expect(h.last('autosave')).toBeDefined();
     expect(j.last('autosave')).toBeUndefined();
+  });
+
+  it('on a restart, sends each host a fresh autosave first, then tells everyone and closes', () => {
+    const w = world();
+    const h = w.host();
+    const j = w.join(h.last('welcome')!.code, 'b', 'Mika');
+    const p = w.game().island.plots[0];
+    h.send({ type: 'place', x: p.x, y: p.y, thing: 'flower' }); // built since the last autosave
+    w.lobby.shutdown();
+    expect(h.last('autosave')!.save).toEqual(toSave(w.game().island));
+    expect(h.inbox.findIndex((m) => m.type === 'autosave')).toBeLessThan(h.inbox.findIndex((m) => m.type === 'fail'));
+    expect(j.last('autosave')).toBeUndefined();
+    for (const c of [h, j]) {
+      expect(c.last('fail')).toMatchObject({ reason: 'restart' });
+      expect(c.closed).toBe(true);
+    }
   });
 
   it('saves and loads into the same island, with players getting their plots back', () => {

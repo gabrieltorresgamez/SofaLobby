@@ -94,6 +94,18 @@ export function clockPart(d: Date): Part {
   };
   return dayPart(d.getTime(), [day(-1), day(0), day(1)]);
 }
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+/** By the player's own clock, as the day is: spring from March, summer from June, autumn from September, winter from December. */
+// ponytail: northern seasons for everyone; follow the host's city, as the sun can, when friends in the south play
+export const seasonOf = (d: Date): Season => (['winter', 'spring', 'summer', 'autumn'] as const)[Math.floor(((d.getMonth() + 1) % 12) / 3)];
+/**
+ * Autumn leaves, one colour a tree, from colours the island already has: still green, turning, orange and red. No yellow:
+ * near the flowers' it reads as orange, and a clear one would pass for the rare golden tree.
+ */
+export const AUTUMN = ['#5cbf68', '#b9e58c', '#f2ae45', '#ee7b6a'];
+/** Spring: cherries in full pink bloom, and blossom in the pink and white of the flowers on other trees. */
+export const BLOSSOM = ['#ed93b1', '#ffffff'];
+
 /**
  * Sunlight, in clear weather or with the weather off, from the morning to the golden hour: where the sun is seen from the
  * island (x east, y south: low in the east-north-east in the morning, high in the south by day, low in the south-west in

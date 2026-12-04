@@ -29,6 +29,11 @@ export default defineConfig({
   // ponytail: no trace screenshots; the canvas animates every frame, so filming it slows parallel runs about fivefold. Turn them on to debug a drawing problem
   use: { trace: { mode: 'retain-on-failure', screenshots: false, snapshots: true } },
   globalSetup: './tests/e2e/global-setup.ts',
+  projects: [
+    { name: 'e2e', testIgnore: /perf\.spec/ },
+    // timings: alone, after the rest, in the Chromium that draws with the graphics card
+    { name: 'perf', testMatch: /perf\.spec/, use: { channel: 'chromium' }, dependencies: ['e2e'] },
+  ],
   webServer: [
     serve(8790, { MAX_ISLANDS: 500, RATE_BURST: 80, PUBLIC_URL: 'http://localhost:8790' }, 'server.log'),
     serve(8791, { MAX_PLAYERS: 2, ISLAND_EXPIRY_SECONDS: 1, AUTOSAVE_SECONDS: 1 }, 'server-small.log'),
