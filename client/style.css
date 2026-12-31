@@ -1,10 +1,10 @@
-/* the logo's pixel lettering; everything else reads in the device's own font (PLAN.md) */
-@font-face {
-  font-family: "Pixelify Sans";
-  font-weight: 700;
-  font-display: swap;
-  src: url("/fonts/pixelify-sans-700-latin.woff2") format("woff2");
-}
+/* Diorama type (TORRES.), self-hosted: pixel lettering for titles, Rubik for everything read */
+@font-face { font-family: "Pixelify Sans Variable"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("/fonts/pixelify-sans-latin-wght-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Rubik Variable"; font-style: normal; font-weight: 300 900; font-display: swap; src: url("/fonts/rubik-latin-wght-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Rubik Variable"; font-style: italic; font-weight: 300 900; font-display: swap; src: url("/fonts/rubik-latin-wght-italic.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Pixelify Sans Variable"; font-style: normal; font-weight: 400 700; font-display: swap; src: url("/fonts/pixelify-sans-latin-ext-wght-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Rubik Variable"; font-style: normal; font-weight: 300 900; font-display: swap; src: url("/fonts/rubik-latin-ext-wght-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Rubik Variable"; font-style: italic; font-weight: 300 900; font-display: swap; src: url("/fonts/rubik-latin-ext-wght-italic.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
 
 :root {
   --ink: #2a2a33;
@@ -19,6 +19,13 @@
   --water: #4a9fd8;
   --error: #b64236;
   --scrim: rgb(42 42 51 / 0.45);
+  --tray: #efe5cc;
+  --picked: #fff1c2;
+  --gold: #f6c84a;
+  --ring: var(--gold);
+  --display: "Pixelify Sans Variable", system-ui, sans-serif;
+  --lip: 0 3px 0 var(--ink);
+  --lip-big: 0 5px 0 var(--ink);
   --icon-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
   --icon-warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5L2.5 20h19z M12 10v4.5 M12 17.4v.1'/%3E%3C/svg%3E");
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
@@ -27,10 +34,14 @@
   --safe-r: env(safe-area-inset-right, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: "Rubik Variable", system-ui, sans-serif;
   font-size: 16px;
   color: var(--ink);
   -webkit-text-size-adjust: 100%;
+}
+/* Diorama hc-light; the gold ring alone is too faint here, so selection gets an ink one */
+@media (prefers-contrast: more) {
+  :root { --ink: #1a1a22; --panel: #fffcf4; --rule: #666259; --muted: #3f3e3b; --main: #822017; --main-hover: #661710; --error: #822017; --tray: #efe6cf; --ring: var(--ink); }
 }
 
 * { box-sizing: border-box; }
@@ -70,16 +81,20 @@ button, .button {
   min-height: 48px;
   padding: 0 14px;
   border: 2px solid var(--ink);
-  border-radius: 10px;
+  border-radius: 6px;
   background: var(--panel);
+  box-shadow: var(--lip);
   cursor: pointer;
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
   transition: transform 160ms var(--ease); /* colours never animate */
 }
-button:active { transform: scale(0.97); }
+button:active { transform: translateY(2px); }
+button:active:not(:focus-visible, [aria-pressed="true"]) { box-shadow: 0 1px 0 var(--ink); }
 button.main { background: var(--main); color: #fff; font-weight: 600; }
+button.main:not(:focus-visible) { box-shadow: inset 0 2px 0 rgb(255 255 255 / 0.22), var(--lip); }
+button.main:active:not(:focus-visible) { box-shadow: 0 1px 0 var(--ink); }
 button.ink { background: var(--ink); color: var(--panel); }
 @media (hover: hover) and (pointer: fine) {
   button.main:hover { background: var(--main-hover); }
@@ -92,7 +107,7 @@ input:not([type]), input[type="text"], select {
   min-height: 48px;
   padding: 0 12px;
   border: 2px solid var(--ink);
-  border-radius: 10px;
+  border-radius: 6px;
   background: var(--field);
   font-size: 16px; /* 16px keeps phones from zooming in on focus */
   width: 100%;
@@ -101,14 +116,15 @@ input:not([type]), input[type="text"], select {
 .panel {
   background: var(--panel);
   border: 2px solid var(--ink);
-  border-radius: 14px;
+  border-radius: 8px;
+  box-shadow: var(--lip-big);
   padding: 20px;
 }
 
 h1, h2, h3 { margin: 0 0 12px; line-height: 1.2; }
 /* a clear step from a section heading (17) to a dialog's title (24), so the title leads */
-h1 { font-size: 28px; }
-h2 { font-size: 24px; }
+/* pixel lettering only at 20, 24 and 32px, where its strokes stay crisp */
+h1, h2 { font-family: var(--display); font-size: 24px; }
 h3 { font-size: 17px; }
 .hint { display: block; color: var(--muted); font-size: 14px; font-weight: 400; }
 .error { color: var(--error); margin: -4px 0 12px; font-weight: 600; }
@@ -141,19 +157,20 @@ h3 { font-size: 17px; }
   z-index: 20;
 }
 body:has(#hud:not([hidden])) .screen { background: var(--scrim); }
-.screen .panel { width: min(440px, 100%); margin: auto 0; box-shadow: 0 10px 30px rgb(42 42 51 / 0.25); }
+.screen .panel { width: min(440px, 100%); margin: auto 0; }
 .logo {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 0 14px;
-  font-family: "Pixelify Sans", system-ui, sans-serif;
+  font-family: var(--display);
   font-weight: 700;
-  font-size: 38px;
+  font-size: 32px;
   line-height: 1;
 }
 .logo-sofa { width: 40px; height: 40px; flex: none; }
-#character .logo { font-size: 26px; margin-bottom: 18px; }
+/* window title bars: brick red for the front door, ink for everything else */
+.panel > .logo { margin: -20px -20px 16px; padding: 10px 20px; background: var(--main); color: #fff; border-bottom: 2px solid var(--ink); border-radius: 6px 6px 0 0; }
+#character .logo { font-size: 20px; background: var(--ink); color: var(--panel); }
 #character .logo-sofa { width: 30px; height: 30px; }
 .field { display: block; margin-bottom: 14px; font-weight: 600; }
 .field input { margin-top: 6px; font-weight: 400; }
@@ -178,7 +195,7 @@ legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
   aspect-ratio: 1;
   min-height: 44px;
   border: 2px solid var(--ink);
-  border-radius: 10px;
+  border-radius: 6px;
 }
 .choices span {
   display: flex;
@@ -187,12 +204,13 @@ legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
   min-height: 48px;
   padding: 4px 14px;
   border: 2px solid var(--ink);
-  border-radius: 10px;
+  border-radius: 6px;
   background: var(--field);
+  box-shadow: var(--lip);
 }
 .choices small { color: var(--muted); font-size: 14px; }
 .swatches input:checked + span, .choices input:checked + span { box-shadow: inset 0 0 0 3px #fff, 0 0 0 3px var(--ink); }
-.choices input:checked + span { background: var(--panel); font-weight: 600; }
+.choices input:checked + span { background: var(--picked); box-shadow: inset 0 0 0 2px var(--ring), var(--lip); font-weight: 600; }
 .swatches input:checked + span::after { margin: 0; width: 22px; height: 22px; color: var(--ink); mask-image: var(--icon-check); filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1.5px #fff); }
 .swatches input:focus-visible + span, .choices input:focus-visible + span { outline: 2px solid #fff; box-shadow: 0 0 0 5px var(--ink); }
 .sizes { flex-direction: column; }
@@ -231,10 +249,11 @@ legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 .top > * { pointer-events: auto; }
 #island-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   background: var(--panel);
   border: 2px solid var(--ink);
-  border-radius: 10px;
+  border-radius: 6px;
+  box-shadow: var(--lip);
   padding: 10px 14px;
   min-height: 48px;
   max-width: 60vw;
@@ -244,7 +263,7 @@ legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 }
 #star { margin-left: 6px; display: inline-flex; vertical-align: -3px; }
 #star svg { fill: #f6c84a; }
-#weather-chip { margin-left: 10px; font-size: 15px; font-weight: 600; color: var(--muted); }
+#weather-chip { margin-left: 10px; font-family: "Rubik Variable", system-ui, sans-serif; font-size: 15px; font-weight: 600; color: var(--muted); }
 #weather .note { margin: 4px 0 8px; color: var(--muted); font-size: 15px; }
 #weather .row { display: flex; gap: 8px; }
 #weather .row input { flex: 1; min-width: 0; width: auto; }
@@ -276,9 +295,12 @@ legend { font-weight: 600; margin-bottom: 6px; padding: 0; }
 }
 .bottom > * { pointer-events: auto; }
 #chat-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; padding: 2px 6px; }
-#slots { display: flex; gap: 4px; }
+/* a recessed tray; tight, so the bar still fits a phone */
+#slots { display: flex; gap: 2px; padding: 3px 2px 5px; background: var(--tray); border: 2px solid var(--ink); border-radius: 8px; box-shadow: inset 0 2px 0 rgb(42 42 51 / 0.14), 0 4px 0 var(--ink); }
+#slots:empty { display: none; }
 #slots button, #drawer-grid button { width: 48px; padding: 0; display: grid; place-items: center; position: relative; }
-#slots button[aria-pressed="true"], #drawer-grid button[aria-pressed="true"] { box-shadow: inset 0 0 0 3px #fff, 0 0 0 3px var(--ink); }
+#slots button[aria-pressed="true"], #drawer-grid button[aria-pressed="true"] { background: var(--picked); box-shadow: inset 0 0 0 2px var(--ring), var(--lip); }
+#slots button[aria-pressed="true"]:focus-visible, #drawer-grid button[aria-pressed="true"]:focus-visible { box-shadow: inset 0 0 0 2px var(--ring), 0 0 0 5px var(--ink); }
 #slots canvas, #drawer-grid canvas { width: 36px; height: 36px; pointer-events: none; }
 #slots .key { position: absolute; top: 1px; left: 4px; font-size: 11px; font-weight: 700; color: var(--muted); }
 #more-btn { font-weight: 600; font-size: 14px; padding: 0 8px; }
@@ -303,14 +325,15 @@ body.photo #hud { display: none; }
   max-width: calc(100vw - 16px);
   background: var(--panel);
   border: 2px solid var(--ink);
-  border-radius: 12px;
+  border-radius: 8px;
+  box-shadow: var(--lip);
   padding: 4px 4px 4px 12px;
 }
 
 #prompt {
   position: absolute;
   left: 50%;
-  bottom: calc(68px + var(--safe-b));
+  bottom: calc(80px + var(--safe-b));
   transform: translateX(-50%);
   /* it fades in and rises 8 px, as a chat line does; it goes at once */
   transition: opacity 150ms var(--ease), transform 150ms var(--ease);
@@ -328,14 +351,15 @@ body.photo #hud { display: none; }
   max-width: 420px;
   background: var(--panel);
   border: 2px solid var(--ink);
-  border-radius: 12px;
+  border-radius: 8px;
+  box-shadow: var(--lip);
   padding: 8px 12px;
   text-align: center;
 }
 .trade { display: grid; gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 2px solid var(--ink); }
 .trade h3 { margin: 0; font-size: 17px; }
 .trade label { display: grid; gap: 4px; font-weight: 600; }
-.trade select { min-height: 44px; font: inherit; border: 2px solid var(--ink); border-radius: 10px; padding: 0 10px; background: var(--field); color: var(--ink); }
+.trade select { min-height: 44px; font: inherit; border: 2px solid var(--ink); border-radius: 6px; padding: 0 10px; background: var(--field); color: var(--ink); }
 #hint {
   position: absolute;
   top: calc(64px + var(--safe-t));
@@ -344,7 +368,8 @@ body.photo #hud { display: none; }
   width: min(360px, calc(100vw - 150px));
   background: var(--panel);
   border: 2px solid var(--ink);
-  border-radius: 12px;
+  border-radius: 8px;
+  box-shadow: var(--lip);
   padding: 8px 8px 8px 14px;
   display: flex;
   align-items: center;
@@ -356,12 +381,13 @@ body.photo #hud { display: none; }
   position: absolute;
   left: calc(8px + var(--safe-l));
   right: calc(8px + var(--safe-r));
-  bottom: calc(64px + var(--safe-b));
+  bottom: calc(76px + var(--safe-b));
   margin: 0 auto;
   max-width: 520px;
   background: var(--panel);
   border: 2px solid var(--ink);
-  border-radius: 14px;
+  border-radius: 8px;
+  box-shadow: var(--lip-big);
   padding: 10px;
   display: flex;
   flex-direction: column;
@@ -383,18 +409,19 @@ body.photo #hud { display: none; }
 #chat .row { justify-content: flex-end; }
 #chat-form select { width: auto; flex: none; }
 #chat-form input { flex: 1; min-width: 0; width: auto; }
-#whisper-chip { display: flex; align-items: center; gap: 4px; background: var(--field); border: 2px dashed var(--ink); border-radius: 10px; padding-left: 10px; font-style: italic; }
+#whisper-chip { display: flex; align-items: center; gap: 4px; background: var(--field); border: 2px dashed var(--ink); border-radius: 6px; padding-left: 10px; font-style: italic; }
 #whisper-chip button { border: 0; background: transparent; }
+#whisper-chip button:not(:focus-visible) { box-shadow: none; }
 
 #drawer {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 12px calc(12px + var(--safe-r)) calc(76px + var(--safe-b)) calc(12px + var(--safe-l));
+  padding: 12px calc(12px + var(--safe-r)) calc(88px + var(--safe-b)) calc(12px + var(--safe-l));
   background: var(--panel);
   border-top: 2px solid var(--ink);
-  border-radius: 16px 16px 0 0;
+  border-radius: 8px 8px 0 0;
   max-height: 75dvh;
   overflow-y: auto;
   /* a transition, not keyframes: opened again while closing, it turns back from where it is */
@@ -408,18 +435,20 @@ body.photo #hud { display: none; }
 /* ---------- dialogs, toast, states ---------- */
 dialog {
   border: 2px solid var(--ink);
-  border-radius: 14px;
+  border-radius: 8px;
+  box-shadow: var(--lip-big);
   background: var(--panel);
   color: var(--ink);
-  padding: 16px;
+  --pad: 16px;
+  padding: var(--pad);
   width: min(440px, calc(100vw - 24px));
   max-height: calc(100dvh - 24px);
 }
 dialog::backdrop { background: var(--scrim); transition: opacity 160ms var(--ease); @starting-style { opacity: 0; } }
 dialog[open] { transition: opacity 160ms var(--ease); @starting-style { opacity: 0; } } /* a fade only: a modal stays where it is */
-.dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: calc(-1 * var(--pad)) calc(-1 * var(--pad)) 12px; padding: 6px 8px 8px var(--pad); background: var(--ink); color: var(--panel); border-bottom: 2px solid var(--ink); }
 .dialog-head h2 { margin: 0; overflow-wrap: anywhere; }
-.close { padding: 0; }
+.close { padding: 0; flex: none; border-radius: 4px; color: var(--ink); }
 /* menu sections: one heading style, more room above a heading than below it */
 #menu h3, #menu legend { display: block; font-size: 17px; font-weight: 700; margin: 22px 0 8px; padding: 0; }
 #menu .cols > div:first-child > h3:first-child { margin-top: 4px; }
@@ -443,7 +472,7 @@ progress { grid-column: 1 / -1; width: 100%; height: 10px; accent-color: var(--d
 /* a wide screen: the menu in two columns, the island and its people beside the settings, so it scrolls little;
    the start screen puts the size beside a bigger preview. A phone keeps the one column */
 @media (min-width: 800px) {
-  #menu { width: min(960px, calc(100vw - 48px)); padding: 20px 24px; }
+  #menu { width: min(960px, calc(100vw - 48px)); --pad: 24px; }
   #menu .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; align-items: start; }
   #menu .cols > div > :first-child > h3:first-child { margin-top: 4px; }
   #island-actions + .stack { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
@@ -463,7 +492,8 @@ progress { grid-column: 1 / -1; width: 100%; height: 10px; accent-color: var(--d
   max-width: calc(100vw - 24px);
   background: var(--panel);
   border: 2px solid var(--ink);
-  border-radius: 12px;
+  border-radius: 8px;
+  box-shadow: var(--lip);
   padding: 12px 16px;
   font-weight: 600;
   z-index: 50;
