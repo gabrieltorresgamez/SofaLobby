@@ -30,7 +30,7 @@ function bridgeTop(is: Island, x: number, y: number) {
   return shore ? 1.12 : 1.3;
 }
 const STEP_MS = 120;
-const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const FONT = '"Rubik Variable", system-ui, sans-serif';
 
 // ponytail: quintic ease-out stands in for cubic-bezier(0.23, 1, 0.32, 1); solve the bezier if the curve must match exactly
 /** Where a tile of the turned view lies on the island itself. */
